@@ -4,7 +4,7 @@
       {
         "type": "command",
         "command": "node hooks/loseless-activate.js",
-        "timeout": 5
+        "timeout": 15
       }
     ]
   },
@@ -13,7 +13,7 @@
       {
         "type": "command",
         "command": "node hooks/loseless-mode-tracker.js",
-        "timeout": 5
+        "timeout": 15
       }
     ]
   },
@@ -25,7 +25,7 @@
           {
             "type": "command",
             "command": "node hooks/loseless-pretool.js",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

@@ -8,7 +8,18 @@
 
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, loadSession, readStdinPayload, resolveWorkspaceDir } = require('./loseless-mode-tracker');
+const {
+  loadConfig,
+  loadSession,
+  readStdinPayload,
+  resolveWorkspaceDir,
+  emitPreToolDecision
+} = require('./loseless-mode-tracker');
+
+const DELETE_TOOLS = new Set([
+  'delete_file',
+  'remove_file'
+]);
 
 const BLOCKED_TOOLS = new Set([
   'write_file',
@@ -84,8 +95,12 @@ function isMutatingShellCommand(commandLine) {
     return true;
   }
 
-  // File/directory/system mutation verbs at command, newline, or subshell boundaries
-  if (/(?:^|[;&|(\r\n`]\s*)(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)\b/i.test(cleaned)) {
+  // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries
+  const MUTATION_VERBS = '(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)';
+  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+    return true;
+  }
+  if (new RegExp(`\\b(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-c|-Command|\\/c)\\s+["']\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -110,6 +125,26 @@ function isMutatingShellCommand(commandLine) {
   return false;
 }
 
+function countPayloadLines(args) {
+  if (Array.isArray(args.Edits) && args.Edits.length > 0) {
+    return args.Edits.reduce((sum, edit) => {
+      const text = typeof edit?.Replacement === 'string' ? edit.Replacement : '';
+      return sum + (text.length > 0 ? text.split(/\r?\n/).length : 0);
+    }, 0);
+  }
+  if (Array.isArray(args.ReplacementChunks) && args.ReplacementChunks.length > 0) {
+    return args.ReplacementChunks.reduce((sum, chunk) => {
+      const text = typeof chunk?.ReplacementContent === 'string' ? chunk.ReplacementContent : '';
+      return sum + (text.length > 0 ? text.split(/\r?\n/).length : 0);
+    }, 0);
+  }
+  const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
+  if (typeof contentPayload === 'string' && contentPayload.length > 0) {
+    return contentPayload.split(/\r?\n/).length;
+  }
+  return null;
+}
+
 function checkToolAuthorization(toolName, targetFile, workspaceDir = null, options = {}) {
   const resolvedWorkspace = resolveWorkspaceDir(null, workspaceDir);
   const config = loadConfig(resolvedWorkspace);
@@ -120,6 +155,7 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
   }
 
   const isWriteTool = BLOCKED_TOOLS.has(toolName);
+  const isDeleteTool = DELETE_TOOLS.has(toolName);
   const isShellTool = SHELL_TOOLS.has(toolName);
 
   // Check shell/browser mutations first
@@ -135,12 +171,12 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
     return { allowed: true };
   }
 
-  // Fast-track micro diffs for non-code docs/assets (strictly excluding critical configs/agent rules and oversized edits)
-  if (config.fastTrackMicroDiffs && isWriteTool && targetFile) {
+  // Fast-track micro diffs for non-code docs/assets (never deletes, never critical configs/rules, fails closed if line count unknown)
+  if (config.fastTrackMicroDiffs && isWriteTool && !isDeleteTool && targetFile) {
     const normalizedPath = path.resolve(resolvedWorkspace, targetFile);
     const baseName = path.basename(normalizedPath).toLowerCase();
     const ext = path.extname(normalizedPath).toLowerCase();
-    const withinLineLimit = typeof options.diffLines !== 'number' || options.diffLines <= MAX_MICRO_DIFF_LINES;
+    const withinLineLimit = typeof options.diffLines === 'number' && options.diffLines <= MAX_MICRO_DIFF_LINES;
 
     if (!CRITICAL_CONFIG_FILES.has(baseName) && SAFE_MICRO_EXTENSIONS.has(ext) && withinLineLimit) {
       return { allowed: true, reason: 'fast_track_micro_diff' };
@@ -158,24 +194,21 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
   return { allowed: true };
 }
 
-function readToolContext() {
+async function readToolContext() {
   let toolName = process.argv[2] || process.env.TOOL_NAME || '';
   let targetFile = process.argv[3] || process.env.TARGET_FILE || '';
   let workspaceDir = null;
   let commandLine = process.argv[4] || '';
   let diffLines = null;
 
-  const { raw, json } = toolName ? { raw: '', json: null } : readStdinPayload();
+  const { raw, json } = toolName ? { raw: '', json: null } : await readStdinPayload();
   if (json) {
     // Antigravity standard toolCall structure vs generic
     toolName = json.toolCall?.name || json.tool || json.tool_name || json.name || '';
     const args = json.toolCall?.args || json.tool_input || json.parameters || {};
     targetFile = args.Path || args.path || args.TargetFile || args.AbsolutePath || args.filePath || args.file_path || args.target || json.path || '';
     commandLine = args.CommandLine || args.command || args.cmd || '';
-    const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
-    if (typeof contentPayload === 'string' && contentPayload.length > 0) {
-      diffLines = contentPayload.split(/\r?\n/).length;
-    }
+    diffLines = countPayloadLines(args);
     workspaceDir = resolveWorkspaceDir(json, null);
   } else if (!toolName && raw) {
     toolName = raw.trim();
@@ -184,27 +217,10 @@ function readToolContext() {
   return { toolName, targetFile, workspaceDir, options: { commandLine, diffLines } };
 }
 
-function run() {
-  const { toolName, targetFile, workspaceDir, options } = readToolContext();
-
+async function run() {
+  const { toolName, targetFile, workspaceDir, options } = await readToolContext();
   const check = checkToolAuthorization(toolName, targetFile, workspaceDir, options);
-  if (!check.allowed) {
-    if (!process.stdout.isTTY) {
-      process.stdout.write(JSON.stringify({
-        decision: 'deny',
-        reason: check.error
-      }));
-    }
-    console.error(check.error);
-    process.exit(1);
-  }
-
-  if (!process.stdout.isTTY) {
-    process.stdout.write(JSON.stringify({
-      decision: 'allow'
-    }));
-  }
-  process.exit(0);
+  emitPreToolDecision(check.allowed, check.error);
 }
 
 if (require.main === module) {
@@ -214,7 +230,9 @@ if (require.main === module) {
 module.exports = {
   checkToolAuthorization,
   readToolContext,
+  countPayloadLines,
   isMutatingShellCommand,
+  DELETE_TOOLS,
   BLOCKED_TOOLS,
   SHELL_TOOLS,
   CRITICAL_CONFIG_FILES,

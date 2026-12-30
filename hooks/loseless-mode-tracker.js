@@ -13,27 +13,121 @@ const SESSION_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 const DEFAULT_CONFIG = {
   gateKeyword: "Arise",
-  ariseMode: "adaptive",
+  ariseMode: "strict",
   fastTrackMicroDiffs: true,
   autoInjectGatekeeperCard: true,
   strictMode: true,
   cognitiveMode: "auto",
 };
 
-function readStdinPayload() {
-  if (process.stdin.isTTY) return { raw: "", json: null };
-  try {
-    const piped = fs.readFileSync(0, "utf-8");
-    if (!piped) return { raw: "", json: null };
-    try {
-      const json = JSON.parse(piped.replace(/^\uFEFF/, ""));
-      return { raw: piped, json };
-    } catch (e) {
-      return { raw: piped, json: null };
-    }
-  } catch (e) {
-    return { raw: "", json: null };
+function detectHost() {
+  if (process.env.CURSOR_VERSION) return "cursor";
+  if (process.env.CLAUDE_PLUGIN_ROOT) return "claude";
+  if (process.env.PLUGIN_DATA) return "codex";
+  return "antigravity";
+}
+
+function emitHookMessage(event, message) {
+  if (process.stdout.isTTY) {
+    console.log(message);
+    return;
   }
+  const host = detectHost();
+  if (host === "cursor") {
+    const out = { additional_context: message };
+    if (event === "PreInvocation" || event === "UserPromptSubmit") out.continue = true;
+    process.stdout.write(JSON.stringify(out));
+    return;
+  }
+  if (host === "claude") {
+    if (event === "SessionStart") {
+      process.stdout.write(message);
+      return;
+    }
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: event === "PreInvocation" ? "UserPromptSubmit" : event,
+        additionalContext: message,
+      },
+    }));
+    return;
+  }
+  if (host === "codex") {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: event === "PreInvocation" ? "UserPromptSubmit" : event,
+        additionalContext: message,
+      },
+    }));
+    return;
+  }
+  process.stdout.write(JSON.stringify({
+    injectSteps: [{ systemMessage: { systemMessage: message } }],
+  }));
+}
+
+function emitPreToolDecision(allowed, reason = "") {
+  const host = detectHost();
+  if (!allowed) {
+    if (!process.stdout.isTTY) {
+      if (host === "cursor") {
+        process.stdout.write(JSON.stringify({ permission: "deny", user_message: reason, agent_message: reason }));
+      } else if (host === "claude" || host === "codex") {
+        process.stdout.write(JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: reason,
+          },
+        }));
+      } else {
+        process.stdout.write(JSON.stringify({ decision: "deny", reason }));
+      }
+    }
+    console.error(reason);
+    process.exit(host === "antigravity" ? 1 : 2);
+  }
+
+  if (!process.stdout.isTTY) {
+    if (host === "cursor") {
+      process.stdout.write(JSON.stringify({ permission: "allow" }));
+    } else if (host === "claude" || host === "codex") {
+      process.stdout.write("{}");
+    } else {
+      process.stdout.write(JSON.stringify({ decision: "allow" }));
+    }
+  }
+  process.exit(0);
+}
+
+function parseStdinText(raw) {
+  if (!raw) return { raw: "", json: null };
+  try {
+    return { raw, json: JSON.parse(raw.replace(/^\uFEFF/, "")) };
+  } catch (e) {
+    return { raw, json: null };
+  }
+}
+
+// Async reader avoids Windows PowerShell pipe deadlocks (no EOF) and preserves split UTF-8 bytes.
+function readStdinPayload(timeoutMs = 1000) {
+  if (process.stdin.isTTY) return Promise.resolve({ raw: "", json: null });
+  return new Promise((resolve) => {
+    let raw = "";
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { process.stdin.pause(); } catch (e) {}
+      resolve(parseStdinText(raw));
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", finish);
+    process.stdin.on("error", finish);
+  });
 }
 
 function resolveWorkspaceDir(jsonPayload = null, overrideDir = null) {
@@ -42,6 +136,8 @@ function resolveWorkspaceDir(jsonPayload = null, overrideDir = null) {
     process.env.LOSELESS_WORKSPACE_DIR ||
     jsonPayload?.cwd ||
     (Array.isArray(jsonPayload?.workspacePaths) && jsonPayload.workspacePaths[0]) ||
+    process.env.CURSOR_PROJECT_DIR ||
+    process.env.CLAUDE_PROJECT_DIR ||
     process.cwd();
 
   if (typeof candidate === "string" && candidate.startsWith("file://")) {
@@ -268,18 +364,21 @@ function analyzePrompt(promptText, configOverride = null, workspaceDir = null) {
     };
   }
 
-  // 2. Check explicit CLI / protocol bypass commands (word-boundary safe)
+  // 2. Check explicit CLI / protocol bypass flags (word-boundary safe, ignore negated prose)
+  const isNegated = /\b(?:don'?t|do\s+not|never|not|jangan|bukan|tanpa)\b/i.test(lower);
   const explicitBypassList = patterns.explicit_bypass || [];
-  for (const bypassWord of explicitBypassList) {
-    if (hasWordPhrase(lower, bypassWord)) {
-      session.bypassed = true;
-      session.phase = 2;
-      saveSession(session, workspaceDir);
-      return {
-        action: "bypass",
-        phase: 2,
-        message: `[Loseless] Arise Protocol bypassed for this session.`,
-      };
+  if (!isNegated) {
+    for (const bypassWord of explicitBypassList) {
+      if (hasWordPhrase(lower, bypassWord)) {
+        session.bypassed = true;
+        session.phase = 2;
+        saveSession(session, workspaceDir);
+        return {
+          action: "bypass",
+          phase: 2,
+          message: `[Loseless] Arise Protocol bypassed for this session.`,
+        };
+      }
     }
   }
 
@@ -383,7 +482,7 @@ function analyzePrompt(promptText, configOverride = null, workspaceDir = null) {
   return { action: "none", phase: session.phase };
 }
 
-function readInputContext() {
+async function readInputContext() {
   if (process.argv[2]) {
     return {
       promptInput: process.argv.slice(2).join(" "),
@@ -396,7 +495,7 @@ function readInputContext() {
       workspaceDir: resolveWorkspaceDir(null, null),
     };
   }
-  const { raw, json } = readStdinPayload();
+  const { raw, json } = await readStdinPayload();
   if (json) {
     const promptInput =
       json.lastUserInput ||
@@ -404,9 +503,9 @@ function readInputContext() {
       json.text ||
       json.input ||
       json.message ||
-      raw;
+      "";
     return {
-      promptInput,
+      promptInput: typeof promptInput === "string" ? promptInput : "",
       workspaceDir: resolveWorkspaceDir(json, null),
     };
   }
@@ -416,33 +515,20 @@ function readInputContext() {
   };
 }
 
-function readInputFromEnvironment() {
-  return readInputContext().promptInput;
+async function readInputFromEnvironment() {
+  return (await readInputContext()).promptInput;
 }
 
-function run() {
-  const { promptInput, workspaceDir } = readInputContext();
+async function run() {
+  const { promptInput, workspaceDir } = await readInputContext();
   const result = analyzePrompt(promptInput, null, workspaceDir);
   if (result.message) {
-    if (process.stdout.isTTY) {
-      console.log(result.message);
-    } else {
-      const payload = {
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: result.message,
-            },
-          },
-        ],
-      };
-      process.stdout.write(JSON.stringify(payload));
-    }
+    emitHookMessage("PreInvocation", result.message);
   }
 }
 
 if (require.main === module) {
-  run();
+  run().then(() => process.exit(0));
 }
 
 module.exports = {
@@ -457,4 +543,8 @@ module.exports = {
   resolveWorkspaceDir,
   hasWorkspaceConfig,
   buildOnboardingDirective,
+  detectHost,
+  emitHookMessage,
+  emitPreToolDecision,
+  DEFAULT_CONFIG,
 };
