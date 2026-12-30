@@ -278,6 +278,11 @@ try {
 
   const mutatingCmds = [
     'rm -rf src/',
+    '  rm -rf src/',
+    '@del a.txt',
+    '@rm -f a.txt',
+    '@mkdir foo',
+    '  powershell.exe -Command "Remove-Item src"',
     'git status\nrm -rf src/',
     'echo $(rm -rf src/)',
     'powershell -Command "Remove-Item src -Recurse"',
