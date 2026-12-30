@@ -8,7 +8,7 @@ const { spawnSync } = require('child_process');
 const testSessionDir = path.join(__dirname, '.temp-test-session');
 process.env.LOSELESS_SESSION_DIR = testSessionDir;
 
-const { analyzePrompt, loadSession, saveSession, relockSession, getSessionFilePath } = require('../hooks/loseless-mode-tracker');
+const { analyzePrompt, loadSession, saveSession, relockSession, getSessionFilePath, DEFAULT_CONFIG } = require('../hooks/loseless-mode-tracker');
 const { checkToolAuthorization } = require('../hooks/loseless-pretool');
 const { activate } = require('../hooks/loseless-activate');
 
@@ -37,11 +37,13 @@ try {
   console.log('  ✓ PreToolUse physical block verified in Phase 1');
 }
 
-// Test 3: Fast-track micro diffs allows non-code files (markdown/svg)
+// Test 3: Fast-track micro diffs allows small non-code edits (<=5 lines) and fails closed when line count is missing
 {
-  const check = checkToolAuthorization('write_file', 'docs/README.md');
-  assert.strictEqual(check.allowed, true, 'Docs fast-track micro diffs must be allowed');
-  console.log('  ✓ Fast-track micro-diff for non-code files verified');
+  const allowed = checkToolAuthorization('write_file', 'docs/README.md', null, { diffLines: 2 });
+  assert.strictEqual(allowed.allowed, true, 'Small docs micro diff (<=5 lines) must be allowed');
+  const unknown = checkToolAuthorization('write_file', 'docs/README.md');
+  assert.strictEqual(unknown.allowed, false, 'Unknown diff size must fail closed in Phase 1');
+  console.log('  ✓ Fast-track micro-diff for non-code files verified (fail-closed on unknown size)');
 }
 
 // Test 4: Critical config file (e.g. package.json) is NEVER fast-tracked
@@ -269,6 +271,8 @@ try {
 {
   relockSession();
   assert.strictEqual(checkToolAuthorization('delete_file', 'src/index.js').allowed, false, 'delete_file must be blocked in Phase 1');
+  assert.strictEqual(checkToolAuthorization('delete_file', 'docs/README.md').allowed, false, 'delete_file on markdown must never be fast-tracked');
+  assert.strictEqual(checkToolAuthorization('remove_file', 'assets/logo.svg').allowed, false, 'remove_file on svg must never be fast-tracked');
   assert.strictEqual(checkToolAuthorization('multi_replace_file_content', 'src/index.js').allowed, false, 'multi_replace_file_content must be blocked in Phase 1');
   assert.strictEqual(checkToolAuthorization('str_replace_editor', 'src/index.js').allowed, false, 'str_replace_editor must be blocked in Phase 1');
 
@@ -276,6 +280,9 @@ try {
     'rm -rf src/',
     'git status\nrm -rf src/',
     'echo $(rm -rf src/)',
+    'powershell -Command "Remove-Item src -Recurse"',
+    'cmd /c "del a.js"',
+    'sh -c "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
     'echo "hacked" > server.js',
     'sed -i "s/a/b/g" app.js',
@@ -292,6 +299,7 @@ try {
     'git status',
     'npm test 2>/dev/null',
     'rg "->" scripts/',
+    'rg "rm " scripts/',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -340,6 +348,149 @@ try {
     const out = JSON.parse(proc.stdout);
     assert.strictEqual(out.decision, 'deny', 'PreToolUse stdout JSON must report decision: deny');
     console.log('  ✓ End-to-end PreToolUse stdin/stdout subprocess enforcement verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 22: Default strict mode & negated/prose bypass defense
+{
+  relockSession();
+  assert.strictEqual(DEFAULT_CONFIG.ariseMode, 'strict', 'Unconfigured workspaces must default to strict mode');
+  for (const prompt of ["don't bypass arise please", 'explain why skip gate is risky', "do not --bypass-arise"]) {
+    const res = analyzePrompt(prompt);
+    assert.strictEqual(res.action, 'none', `Strict mode must not bypass on prose/negation: ${prompt}`);
+    assert.strictEqual(res.phase, 1);
+  }
+  console.log('  ✓ Default strict mode and negated/prose bypass defense verified');
+}
+
+// Test 23: Array edit payloads (Edits / ReplacementChunks) & TargetFile/AbsolutePath/filePath parsing
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-arrays-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+
+    const multiEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Replacement: 'a\nb\nc\nd\ne\nf' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(multiEdit.status, 1, 'Oversized Edits array on markdown must be blocked in Phase 1');
+
+    const chunksEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'multi_replace_file_content',
+          args: { AbsolutePath: 'docs/README.md', ReplacementChunks: [{ ReplacementContent: '1\n2\n3' }, { ReplacementContent: '4\n5\n6' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(chunksEdit.status, 1, 'Oversized ReplacementChunks total on markdown must be blocked in Phase 1');
+
+    const ruleEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { filePath: 'AGENTS.md', Content: 'override' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(ruleEdit.status, 1, 'filePath pointing to AGENTS.md must be blocked in Phase 1');
+    console.log('  ✓ Array edit line-count caps & TargetFile/AbsolutePath/filePath resolution verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 24: Host-aware stdout schemas for Claude Code and Cursor
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-hosts-'));
+  try {
+    const baseEnv = { ...process.env };
+    delete baseEnv.LOSELESS_SESSION_DIR;
+    delete baseEnv.LOSELESS_WORKSPACE_DIR;
+    delete baseEnv.CLAUDE_PLUGIN_ROOT;
+    delete baseEnv.PLUGIN_DATA;
+    delete baseEnv.CURSOR_VERSION;
+
+    const claudeEnv = { ...baseEnv, CLAUDE_PLUGIN_ROOT: process.cwd() };
+    const claudeDeny = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({ cwd: tempRepo, toolCall: { name: 'Write', args: { file_path: 'src/a.js' } } }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeDeny.status, 2, 'Claude Code deny must exit 2');
+    assert.strictEqual(JSON.parse(claudeDeny.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+    const claudeStart = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-activate.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({ cwd: tempRepo }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeStart.status, 0);
+    assert.ok(claudeStart.stdout.startsWith('[Loseless] Active.'), 'Claude Code SessionStart must emit raw text');
+
+    const cursorEnv = { ...baseEnv, CURSOR_VERSION: '3.20.0', CURSOR_PROJECT_DIR: tempRepo };
+    const cursorPrompt = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-mode-tracker.js')], {
+      cwd: process.cwd(),
+      env: cursorEnv,
+      input: JSON.stringify({ prompt: 'Arise' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(cursorPrompt.status, 0);
+    const cursorOut = JSON.parse(cursorPrompt.stdout);
+    assert.strictEqual(cursorOut.continue, true, 'Cursor prompt hook must emit continue: true');
+    assert.ok(cursorOut.additional_context.includes('Phase 2 active'));
+    console.log('  ✓ Host-aware Claude Code and Cursor output formats verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 25: Async stdin preserves split UTF-8 BOM + multibyte chars without hanging
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-utf8-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+    const payload = { cwd: tempRepo, lastUserInput: 'Arise' };
+    const bytes = [...Buffer.from('\uFEFF' + JSON.stringify(payload))];
+    const entry = path.join(process.cwd(), 'hooks', 'loseless-mode-tracker.js');
+    const source = `
+      const { Readable } = require('node:stream');
+      const chunks = ${JSON.stringify(bytes)}.map(b => Buffer.from([b]));
+      Object.defineProperty(process, 'stdin', { value: Readable.from(chunks, { objectMode: false }) });
+      const { readStdinPayload, analyzePrompt } = require(${JSON.stringify(entry)});
+      readStdinPayload().then(({ json }) => {
+        const res = analyzePrompt(json?.lastUserInput || '', null, json?.cwd);
+        process.stdout.write(JSON.stringify(res));
+      });
+    `;
+    const res = spawnSync(process.execPath, ['-e', source], { env: childEnv, encoding: 'utf-8', timeout: 5000 });
+    assert.strictEqual(res.status, 0, res.stderr || 'Split UTF-8 stdin subprocess must exit 0');
+    assert.ok(res.stdout.includes('Phase 2 active'), 'Split BOM payload must still unlock Phase 2');
+    console.log('  ✓ Split UTF-8 BOM async stdin decoding verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
   }

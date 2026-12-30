@@ -83,21 +83,24 @@ function worker() {}
   console.log('  ✓ False-positive prevention verified');
 }
 
-// Test 7: End-to-end repository scan finds items
+// Test 7: End-to-end repository scan skips markdown docs by default and includes them with { includeDocs: true }
 {
-  const debts = walk(process.cwd());
-  assert.ok(Array.isArray(debts), 'Walk must return an array');
-  assert.ok(debts.length > 0, 'Walk must detect existing documented debt items');
-  debts.forEach(d => {
+  const codeDebts = walk(process.cwd());
+  assert.ok(Array.isArray(codeDebts), 'Walk must return an array');
+  assert.ok(codeDebts.every(d => !d.file.endsWith('.md')), 'Default walk must skip markdown prose examples');
+  const allDebts = walk(process.cwd(), [], { includeDocs: true });
+  assert.ok(allDebts.length > codeDebts.length, 'includeDocs must also harvest markdown documentation examples');
+  allDebts.forEach(d => {
     assert.ok(d.file, 'Debt must have file property');
     assert.ok(d.line > 0, 'Debt must have positive line number');
     assert.ok(d.ceiling, 'Debt must have ceiling property');
     assert.ok(d.upgrade, 'Debt must have upgrade property');
+    assert.ok(['inline', 'block', 'jsdoc'].includes(d.format), 'Debt must declare valid format');
   });
-  console.log(`  ✓ End-to-end repository walk verified (${debts.length} items parsed cleanly)`);
+  console.log(`  ✓ End-to-end repository walk verified (${codeDebts.length} code/test items, ${allDebts.length} with docs)`);
 }
 
-// Test 8 (V3-02): Hyphenated ceilings and inJsDoc closing comment trap prevention
+// Test 8 (V3-02): Hyphenated ceilings, inJsDoc closing trap, and @loseless JSDoc tag guard
 {
   const hyphenLine = '// loseless: ceiling: in-memory 500 items -> upgrade: redis-cluster';
   const match = hyphenLine.match(INLINE_DEBT_REGEX);
@@ -109,7 +112,12 @@ function worker() {}
   const sample = `
 /** @loseless ceiling: 200 items -> upgrade: stream-v2 */
 /**
- * Multiline block with trailing comment on closing line
+ * Ordinary JSDoc without tag must be ignored
+ * ceiling: max value
+ * upgrade: v2
+ */
+/**
+ * @loseless Multiline block with trailing comment on closing line
  * ceiling: 500 req/s
  * upgrade: worker-pool
  */ // end block
@@ -122,8 +130,9 @@ function worker() {}
     fs.unlinkSync(tempTrapPath);
   } catch (e) {}
 
-  assert.strictEqual(results.length, 3, 'Must capture single-line JSDoc, multiline JSDoc with inline closing comment, and subsequent hyphenated inline debt');
-  console.log('  ✓ Hyphenated inline debt & JSDoc closing-trap prevention verified');
+  assert.strictEqual(results.length, 3, 'Must capture tagged JSDoc blocks and hyphenated inline debt while skipping untagged JSDoc');
+  assert.strictEqual(results[1].format, 'jsdoc', 'Multiline JSDoc debt must emit format: jsdoc');
+  console.log('  ✓ Hyphenated inline debt, @loseless tag guard, & JSDoc closing-trap prevention verified');
 }
 
 console.log('All Scanner Tests Passed Successfully.\n');

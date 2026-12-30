@@ -93,12 +93,37 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
   const dummyConfig = { ariseMode: 'adaptive', gateKeyword: 'Arise' };
   assert.deepStrictEqual(defineConfig(dummyConfig), dummyConfig, 'defineConfig must return config object');
 
-  // Verify Go Native Core and GitHub Actions CI matrix
+  // Verify Go Native Core, GitHub Actions CI matrix, rule-copy parity, and hook manifest parity
   assert.ok(fs.existsSync(path.join(process.cwd(), 'go.mod')), 'go.mod must exist');
-  assert.ok(fs.existsSync(path.join(process.cwd(), 'cmd', 'loseless', 'main.go')), 'cmd/loseless/main.go must exist');
+  const goMain = fs.readFileSync(path.join(process.cwd(), 'cmd', 'loseless', 'main.go'), 'utf-8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8'));
+  assert.ok(goMain.includes(`const version = "${pkg.version}"`), 'cmd/loseless/main.go version must match package.json');
   assert.ok(fs.existsSync(path.join(process.cwd(), 'internal', 'blast', 'blast.go')), 'internal/blast/blast.go must exist');
   assert.ok(fs.existsSync(path.join(process.cwd(), '.github', 'workflows', 'build.yml')), '.github/workflows/build.yml must exist');
-  console.log('  ✓ TypeScript declarations, CLI binary, Universal Installers, Python benchmarks, and Go Native Core verified');
+
+  // Rule-copy parity check (AGENTS.md === rules/AGENTS.md)
+  const rootAgents = fs.readFileSync(path.join(process.cwd(), 'AGENTS.md'), 'utf-8').replace(/\r\n/g, '\n').trim();
+  const bundledAgents = fs.readFileSync(path.join(process.cwd(), 'rules', 'AGENTS.md'), 'utf-8').replace(/\r\n/g, '\n').trim();
+  assert.strictEqual(rootAgents, bundledAgents, 'AGENTS.md and rules/AGENTS.md must stay byte-identical');
+
+  // Hook manifest matcher & timeout parity (hooks.json vs claude-codex-hooks.json)
+  const agyHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks.json'), 'utf-8'));
+  const ccHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks', 'claude-codex-hooks.json'), 'utf-8'));
+  assert.strictEqual(
+    agyHooks['loseless-gate'].PreToolUse[0].matcher,
+    ccHooks.hooks.PreToolUse[0].matcher,
+    'PreToolUse matcher must match across hooks.json and claude-codex-hooks.json'
+  );
+  const allTimeouts = [
+    agyHooks['loseless-session'].SessionStart[0].timeout,
+    agyHooks['loseless-tracker'].PreInvocation[0].timeout,
+    agyHooks['loseless-gate'].PreToolUse[0].hooks[0].timeout,
+    ccHooks.hooks.SessionStart[0].hooks[0].timeout,
+    ccHooks.hooks.UserPromptSubmit[0].hooks[0].timeout,
+    ccHooks.hooks.PreToolUse[0].hooks[0].timeout
+  ];
+  assert.ok(allTimeouts.every((t) => t >= 15), 'All hook timeouts must be >= 15s for Windows cold node start');
+  console.log('  ✓ TypeScript declarations, CLI binary, installers, Go/rule/hook parity verified');
 }
 
 console.log('All Manifest Integrity Tests Passed Successfully.\n');
