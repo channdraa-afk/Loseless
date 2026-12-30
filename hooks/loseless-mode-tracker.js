@@ -206,7 +206,8 @@ function isPhraseNegated(lowerText, phrase, maxInterveningWords = 0) {
   const gap = maxInterveningWords > 0 ? `(?:\\S+\\s+){0,${maxInterveningWords}}` : "";
   const neg = `(?:don'?t|do\\s+not|never|not|tidak|ga|gak|jangan|bukan|tanpa|without|explain\\s+why)`;
   const directRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+${gap}-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i");
-  const verbBridgeRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+(?:use|using|pass|run|add|enable|pakai)\\s+-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i");
+  const pairPrefix = `(?:(?:--?[a-z0-9-]+|bypass[\\s-]arise|skip[\\s-]gate)\\s+(?:or|nor|and|atau|dan)\\s+)?`;
+  const verbBridgeRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+(?:use|using|pass|run|add|enable|pakai)\\s+${pairPrefix}-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i");
   return directRe.test(lowerText) || verbBridgeRe.test(lowerText);
 }
 

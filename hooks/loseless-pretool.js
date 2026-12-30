@@ -21,6 +21,13 @@ const DELETE_TOOLS = new Set([
   'remove_file'
 ]);
 
+const FULL_WRITE_TOOLS = new Set([
+  'write_file',
+  'write_to_file',
+  'create_file',
+  'Write'
+]);
+
 const BLOCKED_TOOLS = new Set([
   'write_file',
   'replace_file_content',
@@ -97,10 +104,10 @@ function isMutatingShellCommand(commandLine) {
 
   // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries (including full paths & combined flags like -lc)
   const MUTATION_VERBS = '(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)';
-  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:(?:"[^"\\r\\n]*[\\\\/]|'[^'\\r\\n]*[\\\\/])|[^\\s;&|(\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^\\r\\n]*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)(?:(?:"[^"\\r\\n]*[\\\\/]|'[^'\\r\\n]*[\\\\/])|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -144,11 +151,14 @@ function countPayloadLines(args) {
   if (Array.isArray(args.Edits) && args.Edits.length > 0) {
     return countArrayLines(args.Edits, 'Replacement', 'Target');
   }
+  if (Array.isArray(args.edits) && args.edits.length > 0) {
+    return countArrayLines(args.edits, 'new_string', 'old_string');
+  }
   if (Array.isArray(args.ReplacementChunks) && args.ReplacementChunks.length > 0) {
     return countArrayLines(args.ReplacementChunks, 'ReplacementContent', 'TargetContent');
   }
-  const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
-  const targetPayload = args.Target || args.TargetContent || args.old_str || '';
+  const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || args.new_string || '';
+  const targetPayload = args.Target || args.TargetContent || args.old_str || args.old_string || '';
   const span = Math.max(lineCount(contentPayload), lineCount(targetPayload));
   return span > 0 ? span : null;
 }
@@ -186,7 +196,9 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
     const ext = path.extname(normalizedPath).toLowerCase();
     const withinLineLimit = typeof options.diffLines === 'number' && options.diffLines <= MAX_MICRO_DIFF_LINES;
 
-    if (!CRITICAL_CONFIG_FILES.has(baseName) && SAFE_MICRO_EXTENSIONS.has(ext) && withinLineLimit) {
+    const isFullOverwrite = FULL_WRITE_TOOLS.has(toolName) && fs.existsSync(normalizedPath);
+
+    if (!CRITICAL_CONFIG_FILES.has(baseName) && SAFE_MICRO_EXTENSIONS.has(ext) && withinLineLimit && !isFullOverwrite) {
       return { allowed: true, reason: 'fast_track_micro_diff' };
     }
   }

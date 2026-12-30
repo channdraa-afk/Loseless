@@ -292,6 +292,8 @@ try {
     'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command Remove-Item src',
     '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
     '& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
+    'powershell.exe -Command "& { Remove-Item src }"',
+    'powershell.exe -Command "if ($true) { Remove-Item src }"',
     'bash -lc "rm -rf src"',
     'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
@@ -314,6 +316,8 @@ try {
     'rg "sh -c \'rm -rf\'" .',
     'rg "/bin/sh -c rm" .',
     'rg "\\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\\" -Command Remove-Item" .',
+    'powershell -Command "Write-Host \'check -c rm\'"',
+    'bash --version && echo "usage: -c rm"',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -384,6 +388,8 @@ try {
     'ga pakai --skip-gate',
     'gak pakai --bypass-arise',
     'not using --bypass-arise',
+    "don't pass --skip-gate or --bypass-arise",
+    'jangan pakai --skip-gate atau --bypass-arise',
     'without --skip-gate'
   ]) {
     const strictRes = analyzePrompt(prompt);
@@ -528,6 +534,68 @@ try {
       encoding: 'utf-8'
     });
     assert.strictEqual(ruleEdit.status, 1, 'filePath pointing to AGENTS.md must be blocked in Phase 1');
+
+    const longReadme = path.join(tempRepo, 'README.md');
+    fs.writeFileSync(longReadme, Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf-8');
+    const overwriteReadme = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'write_file', args: { Path: longReadme, Content: ' ', Overwrite: true } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(overwriteReadme.status, 1, 'write_file overwrite of an existing README.md must be blocked in Phase 1');
+
+    const claudeEnv = { ...childEnv, CLAUDE_PLUGIN_ROOT: process.cwd() };
+    const claudeOverwrite = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Write', args: { file_path: longReadme, content: ' ' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeOverwrite.status, 0);
+    assert.strictEqual(JSON.parse(claudeOverwrite.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude Write overwrite of an existing README.md must be denied in Phase 1');
+
+    const claudeSmallEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Edit', args: { file_path: 'docs/README.md', old_string: 'typo', new_string: 'fixed' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeSmallEdit.status, 0);
+    assert.strictEqual(claudeSmallEdit.stdout.trim(), '{}', 'Claude 1-line Edit on non-code doc must fast-track in Phase 1');
+
+    const claudeBigEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Edit', args: { file_path: 'docs/README.md', old_string: '1\n2\n3\n4\n5\n6', new_string: ' ' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeBigEdit.status, 0);
+    assert.strictEqual(JSON.parse(claudeBigEdit.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude 6-line Edit deletion must be denied in Phase 1');
+
+    const claudeMultiEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'MultiEdit', args: { file_path: 'docs/README.md', edits: [{ old_string: '1\n2\n3', new_string: 'a' }, { old_string: '4\n5\n6', new_string: 'b' }] } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeMultiEdit.status, 0);
+    assert.strictEqual(JSON.parse(claudeMultiEdit.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude 6-line MultiEdit must be denied in Phase 1');
     console.log('  ✓ Array edit line-count caps, deletions, unknown shapes, & path resolution verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
