@@ -59,6 +59,8 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+      - name: Run Go Unit Tests
+        run: go test ./...
       - name: Compile Native Binary
         run: |
           mkdir -p bin/release

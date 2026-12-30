@@ -95,12 +95,13 @@ console.log('Running Loseless Blast-Radius Scanner Test Suite...');
   console.log('  ✓ CLI entrypoint execution verified for blast and debt subcommands');
 }
 
-// Test 8: detectKind classifies $, @ symbols accurately without backslash bugs
+// Test 8: detectKind classifies $, @ symbols accurately with or without explicit escaped arg
 {
+  assert.strictEqual(detectKind('const $state = () => 0;', '$state'), 'definition');
   assert.strictEqual(detectKind('const $state = () => 0;', '$state', '\\$state'), 'definition');
-  assert.strictEqual(detectKind("const s = require('$state');", '$state', '\\$state'), 'import');
-  assert.strictEqual(detectKind('import { @Directive } from "./x";', '@Directive', '@Directive'), 'import');
-  assert.strictEqual(detectKind('use(@Directive);', '@Directive', '@Directive'), 'call-site');
+  assert.strictEqual(detectKind("const s = require('$state');", '$state'), 'import');
+  assert.strictEqual(detectKind('import { @Directive } from "./x";', '@Directive'), 'import');
+  assert.strictEqual(detectKind('use(@Directive);', '@Directive'), 'call-site');
   console.log('  ✓ detectKind handles special symbols ($state, @Directive) cleanly');
 }
 

@@ -100,7 +100,7 @@ function isMutatingShellCommand(commandLine) {
   if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`\\b(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-c|-Command|\\/c)\\s+["']\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -125,18 +125,23 @@ function isMutatingShellCommand(commandLine) {
   return false;
 }
 
+function countArrayLines(items, replaceKey, targetKey) {
+  let total = 0;
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || typeof item[replaceKey] !== 'string') return null;
+    const text = item[replaceKey].length > 0 ? item[replaceKey] : item[targetKey];
+    if (typeof text !== 'string' || text.length === 0) return null;
+    total += text.split(/\r?\n/).length;
+  }
+  return total;
+}
+
 function countPayloadLines(args) {
   if (Array.isArray(args.Edits) && args.Edits.length > 0) {
-    return args.Edits.reduce((sum, edit) => {
-      const text = typeof edit?.Replacement === 'string' ? edit.Replacement : '';
-      return sum + (text.length > 0 ? text.split(/\r?\n/).length : 0);
-    }, 0);
+    return countArrayLines(args.Edits, 'Replacement', 'Target');
   }
   if (Array.isArray(args.ReplacementChunks) && args.ReplacementChunks.length > 0) {
-    return args.ReplacementChunks.reduce((sum, chunk) => {
-      const text = typeof chunk?.ReplacementContent === 'string' ? chunk.ReplacementContent : '';
-      return sum + (text.length > 0 ? text.split(/\r?\n/).length : 0);
-    }, 0);
+    return countArrayLines(args.ReplacementChunks, 'ReplacementContent', 'TargetContent');
   }
   const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
   if (typeof contentPayload === 'string' && contentPayload.length > 0) {

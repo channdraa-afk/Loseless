@@ -106,9 +106,10 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
   const bundledAgents = fs.readFileSync(path.join(process.cwd(), 'rules', 'AGENTS.md'), 'utf-8').replace(/\r\n/g, '\n').trim();
   assert.strictEqual(rootAgents, bundledAgents, 'AGENTS.md and rules/AGENTS.md must stay byte-identical');
 
-  // Hook manifest matcher & timeout parity (hooks.json vs claude-codex-hooks.json)
+  // Hook manifest matcher & timeout parity (hooks.json vs claude-codex-hooks.json vs cursor-hooks.json)
   const agyHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks.json'), 'utf-8'));
   const ccHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks', 'claude-codex-hooks.json'), 'utf-8'));
+  const cursorHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks', 'cursor-hooks.json'), 'utf-8'));
   assert.strictEqual(
     agyHooks['loseless-gate'].PreToolUse[0].matcher,
     ccHooks.hooks.PreToolUse[0].matcher,
@@ -120,7 +121,10 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
     agyHooks['loseless-gate'].PreToolUse[0].hooks[0].timeout,
     ccHooks.hooks.SessionStart[0].hooks[0].timeout,
     ccHooks.hooks.UserPromptSubmit[0].hooks[0].timeout,
-    ccHooks.hooks.PreToolUse[0].hooks[0].timeout
+    ccHooks.hooks.PreToolUse[0].hooks[0].timeout,
+    cursorHooks.hooks.sessionStart[0].timeout,
+    cursorHooks.hooks.beforeSubmitPrompt[0].timeout,
+    cursorHooks.hooks.preToolUse[0].timeout
   ];
   assert.ok(allTimeouts.every((t) => t >= 15), 'All hook timeouts must be >= 15s for Windows cold node start');
   console.log('  ✓ TypeScript declarations, CLI binary, installers, Go/rule/hook parity verified');

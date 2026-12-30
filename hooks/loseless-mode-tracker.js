@@ -39,20 +39,11 @@ function emitHookMessage(event, message) {
     process.stdout.write(JSON.stringify(out));
     return;
   }
-  if (host === "claude") {
-    if (event === "SessionStart") {
-      process.stdout.write(message);
-      return;
-    }
-    process.stdout.write(JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: event === "PreInvocation" ? "UserPromptSubmit" : event,
-        additionalContext: message,
-      },
-    }));
+  if (host === "claude" && event === "SessionStart") {
+    process.stdout.write(message);
     return;
   }
-  if (host === "codex") {
+  if (host === "claude" || host === "codex") {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: event === "PreInvocation" ? "UserPromptSubmit" : event,
@@ -85,7 +76,8 @@ function emitPreToolDecision(allowed, reason = "") {
       }
     }
     console.error(reason);
-    process.exit(host === "antigravity" ? 1 : 2);
+    // Claude Code, Codex, and Cursor ignore stdout JSON on exit 2; exit 0 so structured deny reasons are parsed.
+    process.exit(host === "antigravity" ? 1 : 0);
   }
 
   if (!process.stdout.isTTY) {
@@ -207,6 +199,13 @@ function hasWordPhrase(text, phrase, caseSensitive = false) {
   const escaped = escapeRegExp(phrase);
   const regex = new RegExp(`(?:^|[^a-zA-Z0-9_])${escaped}(?:$|[^a-zA-Z0-9_])`, caseSensitive ? "" : "i");
   return regex.test(text);
+}
+
+function isPhraseNegated(lowerText, phrase, maxInterveningWords = 0) {
+  const escaped = escapeRegExp(phrase);
+  const gap = maxInterveningWords > 0 ? `(?:\\S+\\s+){0,${maxInterveningWords}}` : "";
+  const neg = `(?:don'?t|do\\s+not|never|not|jangan|bukan|tanpa|explain\\s+why)`;
+  return new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+${gap}-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i").test(lowerText);
 }
 
 /**
@@ -364,21 +363,18 @@ function analyzePrompt(promptText, configOverride = null, workspaceDir = null) {
     };
   }
 
-  // 2. Check explicit CLI / protocol bypass flags (word-boundary safe, ignore negated prose)
-  const isNegated = /\b(?:don'?t|do\s+not|never|not|jangan|bukan|tanpa)\b/i.test(lower);
+  // 2. Check explicit CLI / protocol bypass flags (word-boundary safe, ignore adjacent negation)
   const explicitBypassList = patterns.explicit_bypass || [];
-  if (!isNegated) {
-    for (const bypassWord of explicitBypassList) {
-      if (hasWordPhrase(lower, bypassWord)) {
-        session.bypassed = true;
-        session.phase = 2;
-        saveSession(session, workspaceDir);
-        return {
-          action: "bypass",
-          phase: 2,
-          message: `[Loseless] Arise Protocol bypassed for this session.`,
-        };
-      }
+  for (const bypassWord of explicitBypassList) {
+    if (hasWordPhrase(lower, bypassWord) && !isPhraseNegated(lower, bypassWord, 0)) {
+      session.bypassed = true;
+      session.phase = 2;
+      saveSession(session, workspaceDir);
+      return {
+        action: "bypass",
+        phase: 2,
+        message: `[Loseless] Arise Protocol bypassed for this session.`,
+      };
     }
   }
 
@@ -386,7 +382,7 @@ function analyzePrompt(promptText, configOverride = null, workspaceDir = null) {
   if (config.ariseMode === "adaptive") {
     const urgencyBypassList = patterns.adaptive_urgency_bypass || [];
     for (const urgencyWord of urgencyBypassList) {
-      if (hasWordPhrase(lower, urgencyWord)) {
+      if (hasWordPhrase(lower, urgencyWord) && !isPhraseNegated(lower, urgencyWord, 2)) {
         session.bypassed = true;
         session.phase = 2;
         saveSession(session, workspaceDir);

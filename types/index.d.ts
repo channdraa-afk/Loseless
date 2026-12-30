@@ -24,7 +24,7 @@ export interface LoselessConfig {
   gateKeyword?: string;
 
   /**
-   * Whether documentation, markdown, and style micro-diffs (< 3 lines) can bypass Phase 1.
+   * Whether documentation, markdown, and style micro-diffs (<= 5 lines) can bypass Phase 1.
    * @default true
    */
   fastTrackMicroDiffs?: boolean;

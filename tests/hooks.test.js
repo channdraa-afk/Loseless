@@ -281,8 +281,11 @@ try {
     'git status\nrm -rf src/',
     'echo $(rm -rf src/)',
     'powershell -Command "Remove-Item src -Recurse"',
+    'powershell -Command Remove-Item src -Recurse',
     'cmd /c "del a.js"',
+    'cmd /c del a.js',
     'sh -c "rm -rf src"',
+    'sh -c rm -rf src',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
     'echo "hacked" > server.js',
     'sed -i "s/a/b/g" app.js',
@@ -300,6 +303,7 @@ try {
     'npm test 2>/dev/null',
     'rg "->" scripts/',
     'rg "rm " scripts/',
+    'rg "sh -c \'rm -rf\'" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -353,19 +357,31 @@ try {
   }
 }
 
-// Test 22: Default strict mode & negated/prose bypass defense
+// Test 22: Default strict mode, scoped negation in both strict & adaptive, and explicit flags inside normal prompts
 {
   relockSession();
   assert.strictEqual(DEFAULT_CONFIG.ariseMode, 'strict', 'Unconfigured workspaces must default to strict mode');
-  for (const prompt of ["don't bypass arise please", 'explain why skip gate is risky', "do not --bypass-arise"]) {
-    const res = analyzePrompt(prompt);
-    assert.strictEqual(res.action, 'none', `Strict mode must not bypass on prose/negation: ${prompt}`);
-    assert.strictEqual(res.phase, 1);
+  const adaptiveConfig = { ariseMode: 'adaptive', gateKeyword: 'Arise' };
+  for (const prompt of ["don't bypass arise please", 'explain why skip gate is risky', 'do not --bypass-arise']) {
+    const strictRes = analyzePrompt(prompt);
+    assert.strictEqual(strictRes.action, 'none', `Strict mode must not bypass on prose/negation: ${prompt}`);
+    assert.strictEqual(strictRes.phase, 1);
+
+    const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
+    assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated prose: ${prompt}`);
+    assert.strictEqual(adaptiveRes.phase, 1);
   }
-  console.log('  ✓ Default strict mode and negated/prose bypass defense verified');
+  for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise']) {
+    relockSession();
+    const res = analyzePrompt(flagPrompt);
+    assert.strictEqual(res.action, 'bypass', `Explicit flag inside normal bug prompt must still work: ${flagPrompt}`);
+    assert.strictEqual(res.phase, 2);
+  }
+  relockSession();
+  console.log('  ✓ Default strict mode, scoped negation (strict & adaptive), and explicit flags verified');
 }
 
-// Test 23: Array edit payloads (Edits / ReplacementChunks) & TargetFile/AbsolutePath/filePath parsing
+// Test 23: Array edit payloads (Edits / ReplacementChunks / deletions / unknown keys) & TargetFile/AbsolutePath/filePath parsing
 {
   const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-arrays-'));
   try {
@@ -386,6 +402,34 @@ try {
       encoding: 'utf-8'
     });
     assert.strictEqual(multiEdit.status, 1, 'Oversized Edits array on markdown must be blocked in Phase 1');
+
+    const deleteEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Target: '1\n2\n3\n4\n5\n6', Replacement: '' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(deleteEdit.status, 1, 'Large deletion via Replacement: "" must be blocked in Phase 1');
+
+    const unknownShape = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ new_str: 'x' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(unknownShape.status, 1, 'Unknown Edits item shape must fail closed in Phase 1');
 
     const chunksEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
       cwd: process.cwd(),
@@ -414,7 +458,7 @@ try {
       encoding: 'utf-8'
     });
     assert.strictEqual(ruleEdit.status, 1, 'filePath pointing to AGENTS.md must be blocked in Phase 1');
-    console.log('  ✓ Array edit line-count caps & TargetFile/AbsolutePath/filePath resolution verified');
+    console.log('  ✓ Array edit line-count caps, deletions, unknown shapes, & path resolution verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
   }
@@ -438,8 +482,18 @@ try {
       input: JSON.stringify({ cwd: tempRepo, toolCall: { name: 'Write', args: { file_path: 'src/a.js' } } }),
       encoding: 'utf-8'
     });
-    assert.strictEqual(claudeDeny.status, 2, 'Claude Code deny must exit 2');
+    assert.strictEqual(claudeDeny.status, 0, 'Claude Code structured deny JSON must exit 0 so stdout is parsed');
     assert.strictEqual(JSON.parse(claudeDeny.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+    const cursorEnv = { ...baseEnv, CURSOR_VERSION: '3.20.0', CURSOR_PROJECT_DIR: tempRepo };
+    const cursorDeny = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: cursorEnv,
+      input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'src/a.js' } }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(cursorDeny.status, 0, 'Cursor structured deny JSON must exit 0 so stdout is parsed');
+    assert.strictEqual(JSON.parse(cursorDeny.stdout).permission, 'deny');
 
     const claudeStart = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-activate.js')], {
       cwd: process.cwd(),
@@ -450,7 +504,6 @@ try {
     assert.strictEqual(claudeStart.status, 0);
     assert.ok(claudeStart.stdout.startsWith('[Loseless] Active.'), 'Claude Code SessionStart must emit raw text');
 
-    const cursorEnv = { ...baseEnv, CURSOR_VERSION: '3.20.0', CURSOR_PROJECT_DIR: tempRepo };
     const cursorPrompt = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-mode-tracker.js')], {
       cwd: process.cwd(),
       env: cursorEnv,

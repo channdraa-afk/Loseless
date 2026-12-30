@@ -58,7 +58,11 @@ const EXT_TO_LANG = {
   '.sh': 'shell', '.bash': 'shell'
 };
 
-function detectKind(line, rawSymbol, escapedSymbol) {
+function escapeRegExp(str) {
+  return str.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+function detectKind(line, rawSymbol, escapedSymbol = escapeRegExp(rawSymbol)) {
   const trimmed = line.trim();
   const boundaryLeft = '(?:^|[^a-zA-Z0-9_])';
   const boundaryRight = '(?:$|[^a-zA-Z0-9_])';
