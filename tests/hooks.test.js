@@ -290,6 +290,8 @@ try {
     '/usr/bin/bash -c "rm -rf src"',
     'C:\\Windows\\System32\\cmd.exe /c del a.js',
     'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command Remove-Item src',
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
+    '& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
     'bash -lc "rm -rf src"',
     'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
@@ -311,6 +313,7 @@ try {
     'rg "rm " scripts/',
     'rg "sh -c \'rm -rf\'" .',
     'rg "/bin/sh -c rm" .',
+    'rg "\\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\\" -Command Remove-Item" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -377,6 +380,10 @@ try {
     'never pass --skip-gate',
     'do not run --bypass-arise',
     'jangan pakai bypass-arise',
+    'tidak pakai --bypass-arise',
+    'ga pakai --skip-gate',
+    'gak pakai --bypass-arise',
+    'not using --bypass-arise',
     'without --skip-gate'
   ]) {
     const strictRes = analyzePrompt(prompt);
@@ -465,6 +472,20 @@ try {
       encoding: 'utf-8'
     });
     assert.strictEqual(singleStubEdit.status, 1, 'Large single-edit deletion via 1-char stub Replacement must be blocked in Phase 1');
+
+    const strReplaceStubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'str_replace_editor',
+          args: { path: 'docs/README.md', old_str: '1\n2\n3\n4\n5\n6\n7\n8\n9\n10', new_str: ' ' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(strReplaceStubEdit.status, 1, 'Large str_replace_editor deletion via 1-char new_str stub must be blocked in Phase 1');
 
     const unknownShape = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
       cwd: process.cwd(),

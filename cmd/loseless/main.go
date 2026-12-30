@@ -168,7 +168,7 @@ func main() {
 		fmt.Println("=============================================================")
 		fmt.Printf("CLI Engine           : Go Native Core (v%s)\n", version)
 		fmt.Printf("Execution Gate       : %s\n", phaseStr)
-		fmt.Printf("Sacred Keyword       : '%s'\n", config.GateKeyword)
+		fmt.Printf("Sacred Keyword       : '%s'\n", resolveGateKeyword(config))
 		fmt.Printf("Arise Mode           : %s\n", config.AriseMode)
 		fmt.Printf("Micro-Diff FastTrack : %t\n", config.FastTrackMicroDiffs)
 		fmt.Printf("Strict Turn Relock   : Active (Auto-relock on each new turn)\n")

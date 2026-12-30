@@ -100,7 +100,7 @@ function isMutatingShellCommand(commandLine) {
   if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:[^\\s;&|(\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:(?:"[^"\\r\\n]*[\\\\/]|'[^'\\r\\n]*[\\\\/])|[^\\s;&|(\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^\\r\\n]*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -148,7 +148,7 @@ function countPayloadLines(args) {
     return countArrayLines(args.ReplacementChunks, 'ReplacementContent', 'TargetContent');
   }
   const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
-  const targetPayload = args.Target || args.TargetContent || '';
+  const targetPayload = args.Target || args.TargetContent || args.old_str || '';
   const span = Math.max(lineCount(contentPayload), lineCount(targetPayload));
   return span > 0 ? span : null;
 }
