@@ -104,10 +104,10 @@ function isMutatingShellCommand(commandLine) {
 
   // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries (including full paths & combined flags like -lc)
   const MUTATION_VERBS = '(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)';
-  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*(?:(?:then|do|else)\\s+)?)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)(?:(?:"[^"\\r\\n]*[\\\\/]|'[^'\\r\\n]*[\\\\/])|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)(?:(?:"(?:[^"\\r\\n]*[\\\\/])?|'(?:[^'\\r\\n]*[\\\\/])?)|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -139,7 +139,7 @@ function lineCount(value) {
 function countArrayLines(items, replaceKey, targetKey) {
   let total = 0;
   for (const item of items) {
-    if (!item || typeof item !== 'object' || typeof item[replaceKey] !== 'string') return null;
+    if (!item || typeof item !== 'object' || item.replace_all === true || typeof item[replaceKey] !== 'string') return null;
     const span = Math.max(lineCount(item[replaceKey]), lineCount(item[targetKey]));
     if (span === 0) return null;
     total += span;
@@ -148,6 +148,7 @@ function countArrayLines(items, replaceKey, targetKey) {
 }
 
 function countPayloadLines(args) {
+  if (args.replace_all === true) return null;
   if (Array.isArray(args.Edits) && args.Edits.length > 0) {
     return countArrayLines(args.Edits, 'Replacement', 'Target');
   }

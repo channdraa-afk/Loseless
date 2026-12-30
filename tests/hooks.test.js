@@ -294,6 +294,11 @@ try {
     '& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
     'powershell.exe -Command "& { Remove-Item src }"',
     'powershell.exe -Command "if ($true) { Remove-Item src }"',
+    '"powershell.exe" -Command "Remove-Item src"',
+    "'sh' -c 'rm -rf src'",
+    'sh -c "if [ -f a ]; then rm a; fi"',
+    'bash -c "for f in *.log; do rm $f; done"',
+    'sh -c "if false; then echo ok; else rm a; fi"',
     'bash -lc "rm -rf src"',
     'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
@@ -318,6 +323,8 @@ try {
     'rg "\\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\\" -Command Remove-Item" .',
     'powershell -Command "Write-Host \'check -c rm\'"',
     'bash --version && echo "usage: -c rm"',
+    'echo "please do copy"',
+    'rg "then rm" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -390,6 +397,12 @@ try {
     'not using --bypass-arise',
     "don't pass --skip-gate or --bypass-arise",
     'jangan pakai --skip-gate atau --bypass-arise',
+    'without --skip-gate or --bypass-arise',
+    'tanpa --skip-gate atau --bypass-arise',
+    "don't bypass-arise or --skip-gate",
+    "don't use '--bypass-arise'",
+    "don't run `--skip-gate`",
+    "don't pass --skip-gate, --bypass-arise",
     'without --skip-gate'
   ]) {
     const strictRes = analyzePrompt(prompt);
@@ -596,6 +609,19 @@ try {
     });
     assert.strictEqual(claudeMultiEdit.status, 0);
     assert.strictEqual(JSON.parse(claudeMultiEdit.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude 6-line MultiEdit must be denied in Phase 1');
+
+    const claudeReplaceAll = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        tool_name: 'Edit',
+        tool_input: { file_path: 'docs/README.md', old_string: 'the', new_string: '', replace_all: true }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeReplaceAll.status, 0);
+    assert.strictEqual(JSON.parse(claudeReplaceAll.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude Edit with replace_all: true must fail closed in Phase 1');
     console.log('  ✓ Array edit line-count caps, deletions, unknown shapes, & path resolution verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
