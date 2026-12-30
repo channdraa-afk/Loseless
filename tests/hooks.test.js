@@ -299,6 +299,10 @@ try {
     'sh -c "if [ -f a ]; then rm a; fi"',
     'bash -c "for f in *.log; do rm $f; done"',
     'sh -c "if false; then echo ok; else rm a; fi"',
+    'cmd /c "if exist a.txt del a.txt"',
+    'cmd /c "for %f in (*.tmp) do del %f"',
+    'echo hi > /dev/null; echo x > a.txt',
+    'ls > /dev/null2',
     'bash -lc "rm -rf src"',
     'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
@@ -316,6 +320,9 @@ try {
   const readOnlyCmds = [
     'git status',
     'npm test 2>/dev/null',
+    'git status > /dev/null',
+    'git status 2> /dev/null',
+    'echo ok > NUL',
     'rg "->" scripts/',
     'rg "rm " scripts/',
     'rg "sh -c \'rm -rf\'" .',
@@ -403,6 +410,11 @@ try {
     "don't use '--bypass-arise'",
     "don't run `--skip-gate`",
     "don't pass --skip-gate, --bypass-arise",
+    "don't use --skip-gate, or --bypass-arise",
+    'without --skip-gate, or --bypass-arise',
+    'jangan pakai --skip-gate, atau --bypass-arise',
+    'do not pass --skip-gate, nor --bypass-arise',
+    "don't pass --skip-gate/--bypass-arise",
     'without --skip-gate'
   ]) {
     const strictRes = analyzePrompt(prompt);
@@ -418,7 +430,7 @@ try {
     assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated urgency: ${prompt}`);
     assert.strictEqual(adaptiveRes.phase, 1);
   }
-  for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise']) {
+  for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise', "don't use foo, --skip-gate"]) {
     relockSession();
     const res = analyzePrompt(flagPrompt);
     assert.strictEqual(res.action, 'bypass', `Explicit flag inside normal bug prompt must still work: ${flagPrompt}`);

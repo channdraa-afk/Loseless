@@ -93,8 +93,7 @@ function isMutatingShellCommand(commandLine) {
   if (!commandLine || typeof commandLine !== 'string') return false;
   // Strip benign null/fd redirections (e.g. 2>/dev/null, >/dev/null, 2>&1) before checking file writes
   const cleaned = commandLine
-    .replace(/\b[0-9]*>\s*\/dev\/null\b/gi, '')
-    .replace(/\b[0-9]*>\s*NUL\b/gi, '')
+    .replace(/(?:^|[\s;|&])[0-9]*>\s*(?:\/dev\/null|NUL)\b/gi, '')
     .replace(/\b[0-9]*>&[0-9]+\b/g, '');
 
   // Web Arise Protocol: block state-mutating browser automation commands in Phase 1
@@ -107,7 +106,7 @@ function isMutatingShellCommand(commandLine) {
   if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*(?:(?:then|do|else)\\s+)?)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)(?:(?:"(?:[^"\\r\\n]*[\\\\/])?|'(?:[^'\\r\\n]*[\\\\/])?)|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`]\\s*)(?:(?:"(?:[^"\\r\\n]*[\\\\/])?|'(?:[^'\\r\\n]*[\\\\/])?)|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*(?:if\\s+(?:not\\s+)?(?:exist|defined)\\s+\\S+\\s+|for\\b[^;&|\\r\\n]*?\\bdo\\s+)?${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 

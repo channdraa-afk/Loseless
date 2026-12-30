@@ -101,6 +101,10 @@ console.log('Running Loseless Blast-Radius Scanner Test Suite...');
   assert.strictEqual(detectKind('const $state = () => 0;', '$state', '\\$state'), 'definition');
   assert.strictEqual(detectKind("const s = require('$state');", '$state'), 'import');
   assert.strictEqual(detectKind('import { @Directive } from "./x";', '@Directive'), 'import');
+  assert.strictEqual(detectKind("import foo from './x';", 'foo'), 'import');
+  assert.strictEqual(detectKind("import $state from './x';", '$state'), 'import');
+  assert.strictEqual(detectKind("import @Directive from './x';", '@Directive'), 'import');
+  assert.strictEqual(detectKind('use foo;', 'foo'), 'import');
   assert.strictEqual(detectKind('use(@Directive);', '@Directive'), 'call-site');
   console.log('  ✓ detectKind handles special symbols ($state, @Directive) cleanly');
 }

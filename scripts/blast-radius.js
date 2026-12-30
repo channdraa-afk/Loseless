@@ -64,14 +64,14 @@ function escapeRegExp(str) {
 
 function detectKind(line, rawSymbol, escapedSymbol = escapeRegExp(rawSymbol)) {
   const trimmed = line.trim();
-  const boundaryLeft = '(?:^|[^a-zA-Z0-9_])';
-  const boundaryRight = '(?:$|[^a-zA-Z0-9_])';
+  const lookLeft = '(?<![a-zA-Z0-9_])';
+  const lookRight = '(?![a-zA-Z0-9_])';
   // Definition patterns across JS/TS, Python, Go, Rust, Java, PHP (safe for $, @ prefixes)
-  const defPattern = new RegExp(`(?:^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${escapedSymbol}${boundaryRight}`);
+  const defPattern = new RegExp(`(?:^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${escapedSymbol}${lookRight}`);
   if (defPattern.test(trimmed)) return 'definition';
 
   // Import patterns
-  const importPattern = new RegExp(`(?:^|\\b)(import|from|require|use|include)\\s+.*${boundaryLeft}${escapedSymbol}${boundaryRight}`);
+  const importPattern = new RegExp(`(?:^|\\b)(import|from|require|use|include)\\s+.*${lookLeft}${escapedSymbol}${lookRight}`);
   if (importPattern.test(trimmed) || trimmed.includes(`require('${rawSymbol}')`) || trimmed.includes(`require("${rawSymbol}")`)) {
     return 'import';
   }
