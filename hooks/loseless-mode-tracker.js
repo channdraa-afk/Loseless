@@ -204,11 +204,12 @@ function hasWordPhrase(text, phrase, caseSensitive = false) {
 function isPhraseNegated(lowerText, phrase, maxInterveningWords = 0) {
   const escaped = escapeRegExp(phrase);
   const gap = maxInterveningWords > 0 ? `(?:\\S+\\s+){0,${maxInterveningWords}}` : "";
-  const neg = `(?:don'?t|do\\s+not|never|not|tidak|ga|gak|jangan|bukan|tanpa|without|explain\\s+why)`;
+  const noAlt = maxInterveningWords === 0 ? "|no" : "";
+  const neg = `(?:don'?t|do\\s+not|never|not|avoid|tidak(?:\\s+perlu)?|ga|gak|jangan(?:\\s+pernah)?|bukan|tanpa|without|explain(?:\\s+(?:why|the))?|what\\s+(?:is|does)|how\\s+(?:do\\s+i|does)${noAlt})`;
   const pairPrefix = `(?:['"\`]?(?:--?[a-z0-9-]+|bypass[\\s-]arise|skip[\\s-]gate)['"\`]?(?:\\s*(?:,|\\/)\\s*(?:(?:or|nor|and|atau|dan)\\s+)?|\\s+(?:or|nor|and|atau|dan)\\s+))?`;
   const target = `${pairPrefix}['"\`]?-*${escaped}(?:$|[^a-zA-Z0-9_])`;
   const directRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+${gap}${target}`, "i");
-  const verbBridgeRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+(?:use|using|pass|run|add|enable|pakai)\\s+${target}`, "i");
+  const verbBridgeRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+(?:use|using|pass|run|add|enable|turn\\s+on|pakai)\\s+${target}`, "i");
   return directRe.test(lowerText) || verbBridgeRe.test(lowerText);
 }
 

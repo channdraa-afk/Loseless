@@ -303,6 +303,10 @@ try {
     'cmd /c "for %f in (*.tmp) do del %f"',
     'cmd /c if exist "C:\\Temp Files\\tmp.txt" del "C:\\Temp Files\\tmp.txt"',
     'cmd /c "for %f in (*.tmp) do @del %f"',
+    'cmd /c "for %f in (*.tmp) do (@del %f)"',
+    'cmd /c "if exist a.txt (@del a.txt)"',
+    'cmd /c "(@del a.txt)"',
+    'cmd /c "echo ok & @del a.txt"',
     'cmd /c "for %f in (*.tmp) do if exist %f del %f"',
     'echo hi > /dev/null; echo x > a.txt',
     'echo a > NUL.txt',
@@ -343,6 +347,7 @@ try {
     'bash --version && echo "usage: -c rm"',
     'echo "please do copy"',
     'rg "then rm" .',
+    'rg "@del" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -426,6 +431,13 @@ try {
     'jangan pakai --skip-gate, atau --bypass-arise',
     'do not pass --skip-gate, nor --bypass-arise',
     "don't pass --skip-gate/--bypass-arise",
+    'avoid --skip-gate',
+    'no --skip-gate',
+    'jangan pernah pakai --skip-gate',
+    'tidak perlu --skip-gate',
+    "don't turn on --bypass-arise",
+    'what does --skip-gate do?',
+    'how does --bypass-arise work?',
     'without --skip-gate'
   ]) {
     const strictRes = analyzePrompt(prompt);
@@ -436,11 +448,13 @@ try {
     assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated prose: ${prompt}`);
     assert.strictEqual(adaptiveRes.phase, 1);
   }
-  for (const prompt of ['tidak ada deadline, santai aja', 'ga ada deadline', 'gak ada deadline', 'without skip gate']) {
+  for (const prompt of ['tidak ada deadline, santai aja', 'ga ada deadline', 'gak ada deadline', 'without skip gate', 'explain bypass arise', 'how do I skip gate?']) {
     const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
     assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated urgency: ${prompt}`);
     assert.strictEqual(adaptiveRes.phase, 1);
   }
+  relockSession();
+  assert.strictEqual(analyzePrompt('no problem, on a deadline', adaptiveConfig).action, 'bypass', 'Adaptive deadline phrase with unrelated "no problem" must still bypass');
   for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise', "don't use foo, --skip-gate"]) {
     relockSession();
     const res = analyzePrompt(flagPrompt);
