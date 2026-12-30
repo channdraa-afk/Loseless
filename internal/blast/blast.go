@@ -11,32 +11,43 @@ import (
 	"time"
 )
 
-// Result holds the aggregate output of a blast-radius AST reference search.
+// Result holds the aggregate output of a blast-radius lexical symbol search.
 type Result struct {
-	Symbol       string
-	TotalMatches int
-	FilesScanned int
-	MatchingFiles int
-	ElapsedMs    float64
-	Tier         string
-	FileMatches  map[string]int
+	Symbol          string
+	TotalMatches    int
+	FilesScanned    int
+	MatchingFiles   int
+	DistinctModules int
+	ElapsedMs       float64
+	Tier            string
+	FileMatches     map[string]int
 }
 
 var supportedExts = map[string]bool{
-	".go":   true,
-	".py":   true,
-	".js":   true,
-	".jsx":  true,
-	".ts":   true,
-	".tsx":  true,
-	".rs":   true,
-	".java": true,
-	".cpp":  true,
-	".c":    true,
-	".php":  true,
-	".rb":   true,
-	".cs":   true,
-	".sql":  true,
+	".go":    true,
+	".py":    true,
+	".js":    true,
+	".jsx":   true,
+	".mjs":   true,
+	".cjs":   true,
+	".ts":    true,
+	".tsx":   true,
+	".rs":    true,
+	".java":  true,
+	".kt":    true,
+	".cpp":   true,
+	".c":     true,
+	".h":     true,
+	".php":   true,
+	".rb":    true,
+	".swift": true,
+	".cs":    true,
+	".sql":   true,
+	".sh":    true,
+	".bash":  true,
+	".html":  true,
+	".css":   true,
+	".scss":  true,
 }
 
 var ignoredDirs = map[string]bool{
@@ -47,28 +58,32 @@ var ignoredDirs = map[string]bool{
 	"__pycache__":        true,
 	"dist":               true,
 	"build":              true,
+	".cache":             true,
+	"coverage":           true,
+	".vscode":            true,
+	".idea":              true,
 	".loseless":          true,
 }
 
 var tier2Patterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(auth|token|session|jwt|password|secret|key|rls|cred)`),
 	regexp.MustCompile(`(?i)(payment|billing|invoice|checkout|stripe|charge|transact)`),
-	regexp.MustCompile(`(?i)(db|database|query|migration|sql|postgres|schema|table)`),
+	regexp.MustCompile(`(?i)(db|database|query|migration|migrate|sql|postgres|schema|table)`),
 	regexp.MustCompile(`(?i)(concurrency|mutex|atomic|lock|race|goroutine|thread)`),
 }
 
 // ClassifyTier determines the safety risk tier according to Loseless Tiered Risk Matrix.
-func ClassifyTier(symbol string, matchCount int, matchingFiles int) string {
+func ClassifyTier(symbol string, matchCount int, distinctModules int) string {
 	for _, re := range tier2Patterns {
 		if re.MatchString(symbol) {
 			return "Tier 2 (Critical Invariant / Auth / Data / Concurrency)"
 		}
 	}
-	if matchCount > 15 || matchingFiles > 5 {
-		return "Tier 2 (Systemic Impact / High Caller Fan-Out)"
+	if matchCount > 15 || distinctModules > 2 {
+		return "Tier 2 (Systemic Impact / Cross-Module Fan-Out)"
 	}
-	if matchCount > 2 || matchingFiles > 1 {
-		return "Tier 1 (Scoped / Multi-File Impact)"
+	if matchCount > 2 || distinctModules > 1 {
+		return "Tier 1 (Scoped / Multi-Module Impact)"
 	}
 	return "Tier 0 (Localized Component / Aesthetic)"
 }
@@ -155,8 +170,18 @@ func Scan(rootDir string, symbol string) (*Result, error) {
 	}
 
 	wg.Wait()
+	modules := make(map[string]bool)
+	for rel := range result.FileMatches {
+		slashed := filepath.ToSlash(rel)
+		if idx := strings.IndexByte(slashed, '/'); idx != -1 {
+			modules[slashed[:idx]] = true
+		} else {
+			modules["root"] = true
+		}
+	}
+	result.DistinctModules = len(modules)
 	result.ElapsedMs = time.Since(startTime).Seconds() * 1000
-	result.Tier = ClassifyTier(symbol, result.TotalMatches, result.MatchingFiles)
+	result.Tier = ClassifyTier(symbol, result.TotalMatches, result.DistinctModules)
 
 	return result, nil
 }

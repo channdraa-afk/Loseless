@@ -58,15 +58,17 @@ const EXT_TO_LANG = {
   '.sh': 'shell', '.bash': 'shell'
 };
 
-function detectKind(line, symbol) {
+function detectKind(line, rawSymbol, escapedSymbol) {
   const trimmed = line.trim();
-  // Definition patterns across JS/TS, Python, Go, Rust, Java, PHP
-  const defPattern = new RegExp(`(^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${symbol}\\b`);
+  const boundaryLeft = '(?:^|[^a-zA-Z0-9_])';
+  const boundaryRight = '(?:$|[^a-zA-Z0-9_])';
+  // Definition patterns across JS/TS, Python, Go, Rust, Java, PHP (safe for $, @ prefixes)
+  const defPattern = new RegExp(`(?:^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${escapedSymbol}${boundaryRight}`);
   if (defPattern.test(trimmed)) return 'definition';
 
   // Import patterns
-  const importPattern = new RegExp(`(^|\\b)(import|from|require|use|include)\\s+.*\\b${symbol}\\b`);
-  if (importPattern.test(trimmed) || trimmed.includes(`require('${symbol}')`) || trimmed.includes(`require("${symbol}")`)) {
+  const importPattern = new RegExp(`(?:^|\\b)(import|from|require|use|include)\\s+.*${boundaryLeft}${escapedSymbol}${boundaryRight}`);
+  if (importPattern.test(trimmed) || trimmed.includes(`require('${rawSymbol}')`) || trimmed.includes(`require("${rawSymbol}")`)) {
     return 'import';
   }
 
@@ -137,7 +139,7 @@ function calculateBlastRadius(targetSymbol, baseDir = process.cwd()) {
         const relPath = path.relative(baseDir, file).replace(/\\/g, '/');
         const parts = relPath.split('/');
         const topModule = parts.length > 1 ? parts[0] : 'root';
-        const kind = detectKind(line, escaped);
+        const kind = detectKind(line, targetSymbol, escaped);
 
         references.push({
           file: relPath,
@@ -238,4 +240,4 @@ if (require.main === module) {
   run();
 }
 
-module.exports = { calculateBlastRadius, walk, printReport, run };
+module.exports = { calculateBlastRadius, detectKind, walk, printReport, run };

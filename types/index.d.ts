@@ -11,9 +11,9 @@ export interface LoselessConfig {
   /**
    * Execution gatekeeper mode:
    * - 'strict': Requires explicit keyword authorization for all write tools.
-   * - 'adaptive': Automatically fast-tracks micro-diffs (< 3 lines non-code) and activates zero-token friction radar.
+   * - 'adaptive': Automatically fast-tracks micro-diffs (<= 5 lines non-code) and activates zero-token friction radar.
    * - 'off': Turbo mode. Bypasses the gatekeeper entirely for instant execution.
-   * @default 'adaptive'
+   * @default 'strict'
    */
   ariseMode?: AriseMode;
 
@@ -89,6 +89,7 @@ export interface GateSessionState {
   phase: 1 | 2;
   bypassed: boolean;
   bypassOffered: boolean;
+  onboardingPrompted?: boolean;
   lastKeyword: string | null;
   updatedAt: number;
 }

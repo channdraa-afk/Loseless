@@ -37,16 +37,7 @@ func getSessionPath() string {
 		return filepath.Join(custom, "session.json")
 	}
 	cwd, _ := os.Getwd()
-	localSession := filepath.Join(cwd, ".loseless", "session.json")
-	if _, err := os.Stat(localSession); err == nil {
-		return localSession
-	}
-	// Check parent directory if inside subfolder
-	parentSession := filepath.Join(filepath.Dir(cwd), ".loseless", "session.json")
-	if _, err := os.Stat(parentSession); err == nil {
-		return parentSession
-	}
-	return localSession
+	return filepath.Join(cwd, ".loseless", "session.json")
 }
 
 func readSession() SessionState {
@@ -80,26 +71,29 @@ func saveSession(s SessionState) error {
 		return err
 	}
 
-	// Atomic write-replace: write to temp file then rename
+	// Atomic write-replace: write to temp file then rename (never truncate target on failure)
 	tmpPath := filepath.Join(dir, fmt.Sprintf(".session.tmp.%d.%d", os.Getpid(), time.Now().UnixNano()))
 	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return os.WriteFile(path, data, 0644)
+		return err
 	}
 
+	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := os.Rename(tmpPath, path); err == nil {
 			return nil
+		} else {
+			lastErr = err
 		}
 		time.Sleep(time.Duration((attempt+1)*5) * time.Millisecond)
 	}
 	_ = os.Remove(tmpPath)
-	return os.WriteFile(path, data, 0644)
+	return lastErr
 }
 
 func readConfig() ConfigState {
 	defaultCfg := ConfigState{
 		GateKeyword:              "Arise",
-		AriseMode:                "adaptive",
+		AriseMode:                "strict",
 		FastTrackMicroDiffs:      true,
 		AutoInjectGatekeeperCard: true,
 		StrictMode:               true,
@@ -189,9 +183,14 @@ func main() {
 			}
 			fmt.Printf("[Loseless] Gate is currently in Phase %d [%s].\n", session.Phase, statusLabel)
 		case "unlock":
+			cfg := readConfig()
+			keyword := cfg.GateKeyword
+			if keyword == "" {
+				keyword = "Arise"
+			}
 			session.Phase = 2
 			session.Bypassed = false
-			session.LastKeyword = "Arise"
+			session.LastKeyword = keyword
 			if err := saveSession(session); err != nil {
 				fmt.Printf("Error updating gate state: %v\n", err)
 				os.Exit(1)

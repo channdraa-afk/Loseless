@@ -26,8 +26,10 @@ const IGNORED_DIRS = new Set([
 const SUPPORTED_EXTENSIONS = new Set([
   '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs',
   '.py', '.go', '.rs', '.sql', '.sh', '.bash',
-  '.html', '.css', '.scss', '.yaml', '.yml', '.md'
+  '.html', '.css', '.scss', '.yaml', '.yml'
 ]);
+
+const DOC_EXTENSIONS = new Set(['.md']);
 
 // Original standard regex with support for both lossless/loseless and arrow variants:
 const DEBT_REGEX = /(?:\/\/|#|--|\/\*\*?)\s*(?:lossless|loseless):\s*\[ceiling:\s*([^\]]+)\]\s*(?:-->|->|=>|➔)\s*upgrade:\s*\[([^\]]+)\]/i;
@@ -35,7 +37,8 @@ const DEBT_REGEX = /(?:\/\/|#|--|\/\*\*?)\s*(?:lossless|loseless):\s*\[ceiling:\
 // Resilient inline regex supporting hyphens, @loseless without colon, missing brackets, whitespace, and alternate styles:
 const INLINE_DEBT_REGEX = /(?:\/\/|#|--|\/\*\*?)\s*(?:@?(?:loseless|lossless):|@(?:loseless|lossless)\b)\s*\[?(?:ceiling:\s*)?([^\n]+?)\]?\s*(?:-->|->|=>|➔)\s*\[?(?:upgrade:\s*)?([^\]\n\*\r]+?)\]?(?:\s*\*\/)?\s*$/i;
 
-function walk(dir, results = []) {
+function walk(dir, results = [], options = {}) {
+  const includeDocs = Boolean(options.includeDocs);
   let list;
   try {
     list = fs.readdirSync(dir);
@@ -54,10 +57,10 @@ function walk(dir, results = []) {
     }
 
     if (stat.isDirectory()) {
-      walk(fullPath, results);
+      walk(fullPath, results, options);
     } else {
       const ext = path.extname(item).toLowerCase();
-      if (SUPPORTED_EXTENSIONS.has(ext)) {
+      if (SUPPORTED_EXTENSIONS.has(ext) || (includeDocs && DOC_EXTENSIONS.has(ext))) {
         scanFile(fullPath, results);
       }
     }
@@ -76,6 +79,7 @@ function scanFile(filePath, results) {
   const lines = content.split('\n');
   let inJsDoc = false;
   let jsDocStartLine = 0;
+  let jsDocHasTag = false;
   let jsDocCeiling = null;
   let jsDocUpgrade = null;
 
@@ -87,6 +91,7 @@ function scanFile(filePath, results) {
     if (trimmed.startsWith('/**') && !trimmed.includes('*/')) {
       inJsDoc = true;
       jsDocStartLine = index + 1;
+      jsDocHasTag = /@(?:loseless|lossless)\b|(?:loseless|lossless):/i.test(trimmed);
       jsDocCeiling = null;
       jsDocUpgrade = null;
       continue;
@@ -94,6 +99,9 @@ function scanFile(filePath, results) {
 
     if (inJsDoc) {
       const sanitized = trimmed.split('*/')[0];
+      if (/@(?:loseless|lossless)\b|(?:loseless|lossless):/i.test(sanitized)) {
+        jsDocHasTag = true;
+      }
       const ceilingMatch = sanitized.match(/(?:\*|\/\/)?\s*ceiling:\s*\[?([^\]\r\n]+)\]?/i);
       if (ceilingMatch && !jsDocCeiling) {
         jsDocCeiling = ceilingMatch[1].trim();
@@ -105,14 +113,16 @@ function scanFile(filePath, results) {
 
       if (trimmed.includes('*/')) {
         inJsDoc = false;
-        if (jsDocCeiling && jsDocUpgrade) {
+        if (jsDocHasTag && jsDocCeiling && jsDocUpgrade) {
           results.push({
             file: path.relative(process.cwd(), filePath).replace(/\\/g, '/'),
             line: jsDocStartLine,
             ceiling: jsDocCeiling,
-            upgrade: jsDocUpgrade
+            upgrade: jsDocUpgrade,
+            format: 'jsdoc'
           });
         }
+        jsDocHasTag = false;
         jsDocCeiling = null;
         jsDocUpgrade = null;
       }
@@ -126,7 +136,8 @@ function scanFile(filePath, results) {
         file: path.relative(process.cwd(), filePath).replace(/\\/g, '/'),
         line: index + 1,
         ceiling: legacyMatch[1].trim(),
-        upgrade: legacyMatch[2].trim()
+        upgrade: legacyMatch[2].trim(),
+        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline'
       });
       continue;
     }
@@ -138,21 +149,25 @@ function scanFile(filePath, results) {
         file: path.relative(process.cwd(), filePath).replace(/\\/g, '/'),
         line: index + 1,
         ceiling: inlineMatch[1].replace(/^ceiling:\s*/i, '').trim(),
-        upgrade: inlineMatch[2].replace(/^upgrade:\s*/i, '').trim()
+        upgrade: inlineMatch[2].replace(/^upgrade:\s*/i, '').trim(),
+        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline'
       });
     }
   }
 }
 
-function run(targetOverride = null) {
-  const targetDir = targetOverride ? path.resolve(targetOverride) : (process.argv[2] ? path.resolve(process.argv[2]) : process.cwd());
+function run(targetOverride = null, options = null) {
+  const cliArgs = process.argv.slice(2);
+  const includeDocs = options?.includeDocs ?? cliArgs.includes('--include-docs');
+  const dirArg = cliArgs.find((a) => !a.startsWith('-'));
+  const targetDir = targetOverride ? path.resolve(targetOverride) : (dirArg ? path.resolve(dirArg) : process.cwd());
   console.log('\n=============================================================');
   console.log('            LOSELESS TECHNICAL DEBT SCANNER                  ');
   console.log('=============================================================');
-  console.log(`Target: ${targetDir}\n`);
+  console.log(`Target: ${targetDir}${includeDocs ? ' (including markdown docs)' : ''}\n`);
 
   const startTime = Date.now();
-  const debts = walk(targetDir);
+  const debts = walk(targetDir, [], { includeDocs });
   const duration = Date.now() - startTime;
 
   if (debts.length === 0) {
