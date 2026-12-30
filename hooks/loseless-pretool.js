@@ -95,12 +95,12 @@ function isMutatingShellCommand(commandLine) {
     return true;
   }
 
-  // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries
+  // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries (including full paths & combined flags like -lc)
   const MUTATION_VERBS = '(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)';
   if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
-  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+  if (new RegExp(`(?:^|[;&|(\\r\\n\`]\\s*)(?:[^\\s;&|(\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b[^\\r\\n]*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -125,13 +125,17 @@ function isMutatingShellCommand(commandLine) {
   return false;
 }
 
+function lineCount(value) {
+  return typeof value === 'string' && value.length > 0 ? value.split(/\r?\n/).length : 0;
+}
+
 function countArrayLines(items, replaceKey, targetKey) {
   let total = 0;
   for (const item of items) {
     if (!item || typeof item !== 'object' || typeof item[replaceKey] !== 'string') return null;
-    const text = item[replaceKey].length > 0 ? item[replaceKey] : item[targetKey];
-    if (typeof text !== 'string' || text.length === 0) return null;
-    total += text.split(/\r?\n/).length;
+    const span = Math.max(lineCount(item[replaceKey]), lineCount(item[targetKey]));
+    if (span === 0) return null;
+    total += span;
   }
   return total;
 }
@@ -144,10 +148,9 @@ function countPayloadLines(args) {
     return countArrayLines(args.ReplacementChunks, 'ReplacementContent', 'TargetContent');
   }
   const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
-  if (typeof contentPayload === 'string' && contentPayload.length > 0) {
-    return contentPayload.split(/\r?\n/).length;
-  }
-  return null;
+  const targetPayload = args.Target || args.TargetContent || '';
+  const span = Math.max(lineCount(contentPayload), lineCount(targetPayload));
+  return span > 0 ? span : null;
 }
 
 function checkToolAuthorization(toolName, targetFile, workspaceDir = null, options = {}) {
@@ -205,6 +208,7 @@ async function readToolContext() {
   let workspaceDir = null;
   let commandLine = process.argv[4] || '';
   let diffLines = null;
+  let malformedPayload = false;
 
   const { raw, json } = toolName ? { raw: '', json: null } : await readStdinPayload();
   if (json) {
@@ -216,14 +220,29 @@ async function readToolContext() {
     diffLines = countPayloadLines(args);
     workspaceDir = resolveWorkspaceDir(json, null);
   } else if (!toolName && raw) {
-    toolName = raw.trim();
+    const trimmedRaw = raw.replace(/^\uFEFF/, '').trim();
+    if (trimmedRaw.startsWith('{')) {
+      malformedPayload = true;
+    } else {
+      toolName = trimmedRaw;
+    }
   }
 
-  return { toolName, targetFile, workspaceDir, options: { commandLine, diffLines } };
+  return { toolName, targetFile, workspaceDir, options: { commandLine, diffLines, malformedPayload } };
 }
 
 async function run() {
   const { toolName, targetFile, workspaceDir, options } = await readToolContext();
+  if (options.malformedPayload) {
+    const resolvedWorkspace = resolveWorkspaceDir(null, workspaceDir);
+    const config = loadConfig(resolvedWorkspace);
+    const session = loadSession(resolvedWorkspace);
+    if (config.ariseMode !== 'off' && !session.bypassed && session.phase === 1) {
+      const keyword = config.gateKeyword || 'Arise';
+      emitPreToolDecision(false, `[BLOCKED BY LOSELESS GATEKEEPER] Malformed or truncated hook payload in Phase 1. Explicit authorization token '${keyword}' required.`);
+      return;
+    }
+  }
   const check = checkToolAuthorization(toolName, targetFile, workspaceDir, options);
   emitPreToolDecision(check.allowed, check.error);
 }

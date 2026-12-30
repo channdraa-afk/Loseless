@@ -204,8 +204,10 @@ function hasWordPhrase(text, phrase, caseSensitive = false) {
 function isPhraseNegated(lowerText, phrase, maxInterveningWords = 0) {
   const escaped = escapeRegExp(phrase);
   const gap = maxInterveningWords > 0 ? `(?:\\S+\\s+){0,${maxInterveningWords}}` : "";
-  const neg = `(?:don'?t|do\\s+not|never|not|jangan|bukan|tanpa|explain\\s+why)`;
-  return new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+${gap}-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i").test(lowerText);
+  const neg = `(?:don'?t|do\\s+not|never|not|tidak|ga|gak|jangan|bukan|tanpa|without|explain\\s+why)`;
+  const directRe = new RegExp(`(?:^|[^a-zA-Z0-9_])${neg}\\s+${gap}-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i");
+  const verbBridgeRe = new RegExp(`(?:^|[^a-zA-Z0-9_])(?:don'?t|do\\s+not|never|jangan|without|tanpa)\\s+(?:use|pass|run|add|enable|pakai)\\s+-*${escaped}(?:$|[^a-zA-Z0-9_])`, "i");
+  return directRe.test(lowerText) || verbBridgeRe.test(lowerText);
 }
 
 /**

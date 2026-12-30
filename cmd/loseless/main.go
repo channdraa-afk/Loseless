@@ -90,6 +90,13 @@ func saveSession(s SessionState) error {
 	return lastErr
 }
 
+func resolveGateKeyword(cfg ConfigState) string {
+	if cfg.GateKeyword == "" {
+		return "Arise"
+	}
+	return cfg.GateKeyword
+}
+
 func readConfig() ConfigState {
 	defaultCfg := ConfigState{
 		GateKeyword:              "Arise",
@@ -184,13 +191,9 @@ func main() {
 			fmt.Printf("[Loseless] Gate is currently in Phase %d [%s].\n", session.Phase, statusLabel)
 		case "unlock":
 			cfg := readConfig()
-			keyword := cfg.GateKeyword
-			if keyword == "" {
-				keyword = "Arise"
-			}
 			session.Phase = 2
 			session.Bypassed = false
-			session.LastKeyword = keyword
+			session.LastKeyword = resolveGateKeyword(cfg)
 			if err := saveSession(session); err != nil {
 				fmt.Printf("Error updating gate state: %v\n", err)
 				os.Exit(1)

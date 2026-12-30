@@ -286,6 +286,12 @@ try {
     'cmd /c del a.js',
     'sh -c "rm -rf src"',
     'sh -c rm -rf src',
+    '/bin/sh -c "rm -rf src"',
+    '/usr/bin/bash -c "rm -rf src"',
+    'C:\\Windows\\System32\\cmd.exe /c del a.js',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command Remove-Item src',
+    'bash -lc "rm -rf src"',
+    'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
     'echo "hacked" > server.js',
     'sed -i "s/a/b/g" app.js',
@@ -304,6 +310,7 @@ try {
     'rg "->" scripts/',
     'rg "rm " scripts/',
     'rg "sh -c \'rm -rf\'" .',
+    'rg "/bin/sh -c rm" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -362,13 +369,27 @@ try {
   relockSession();
   assert.strictEqual(DEFAULT_CONFIG.ariseMode, 'strict', 'Unconfigured workspaces must default to strict mode');
   const adaptiveConfig = { ariseMode: 'adaptive', gateKeyword: 'Arise' };
-  for (const prompt of ["don't bypass arise please", 'explain why skip gate is risky', 'do not --bypass-arise']) {
+  for (const prompt of [
+    "don't bypass arise please",
+    'explain why skip gate is risky',
+    'do not --bypass-arise',
+    "don't use --bypass-arise",
+    'never pass --skip-gate',
+    'do not run --bypass-arise',
+    'jangan pakai bypass-arise',
+    'without --skip-gate'
+  ]) {
     const strictRes = analyzePrompt(prompt);
     assert.strictEqual(strictRes.action, 'none', `Strict mode must not bypass on prose/negation: ${prompt}`);
     assert.strictEqual(strictRes.phase, 1);
 
     const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
     assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated prose: ${prompt}`);
+    assert.strictEqual(adaptiveRes.phase, 1);
+  }
+  for (const prompt of ['tidak ada deadline, santai aja', 'ga ada deadline', 'gak ada deadline', 'without skip gate']) {
+    const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
+    assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated urgency: ${prompt}`);
     assert.strictEqual(adaptiveRes.phase, 1);
   }
   for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise']) {
@@ -416,6 +437,34 @@ try {
       encoding: 'utf-8'
     });
     assert.strictEqual(deleteEdit.status, 1, 'Large deletion via Replacement: "" must be blocked in Phase 1');
+
+    const stubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Target: '1\n2\n3\n4\n5\n6', Replacement: ' ' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(stubEdit.status, 1, 'Large deletion via 1-char stub Replacement in Edits must be blocked in Phase 1');
+
+    const singleStubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Target: '1\n2\n3\n4\n5\n6', Replacement: ' ' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(singleStubEdit.status, 1, 'Large single-edit deletion via 1-char stub Replacement must be blocked in Phase 1');
 
     const unknownShape = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
       cwd: process.cwd(),
@@ -544,6 +593,27 @@ try {
     assert.strictEqual(res.status, 0, res.stderr || 'Split UTF-8 stdin subprocess must exit 0');
     assert.ok(res.stdout.includes('Phase 2 active'), 'Split BOM payload must still unlock Phase 2');
     console.log('  ✓ Split UTF-8 BOM async stdin decoding verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 26: Malformed or truncated JSON on stdin fails closed in Phase 1
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-malformed-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+    const proc = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: tempRepo,
+      env: childEnv,
+      input: '{"toolCall":{"name":"write_file',
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(proc.status, 1, 'Malformed JSON payload must fail closed in Phase 1');
+    assert.strictEqual(JSON.parse(proc.stdout).decision, 'deny', 'Malformed JSON must emit deny decision');
+    console.log('  ✓ Malformed/truncated JSON stdin fail-closed guard verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
   }
