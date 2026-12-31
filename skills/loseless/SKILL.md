@@ -33,10 +33,11 @@ $$\text{Level 1: Focus (Bug Triage \& Root Cause)} \longrightarrow \text{Level 2
 ## 1. Focus Mode (`focus` / `cold`)
 When in Focus Mode:
 - **Visual Badge**: Display `[Cognitive Mode: Focus Precision]` on line 1.
-- **Zero Hallucination / Zero Assumption**: Never assume API signatures or file paths. Grep and inspect first.
-- **Root-Cause Convergence**: Refuse to patch symptoms at the caller site. Find the single shared convergence point.
+- **Zero Hallucination / Zero Assumption**: Never assume API signatures or file paths. Grep, inspect callers, or run `npm run blast-radius -- <target>` first.
+- **Root-Cause Convergence**: Refuse to patch symptoms at the caller site. Find the single shared convergence point and update affected callers, tests, and fixtures together.
 - **Ruthless Devil's Advocate**: Point out architectural flaws upfront in a 2-line Reality Check.
 - **Deterministic Assertion**: Leave behind 1 runnable zero-dependency assert check for non-trivial logic.
+- **Debt Tag Discipline**: Mark deliberate shortcuts with `// loseless: [ceiling: <LIMIT>] -> upgrade: [<ACTION>]` (never vague `todo`/`later`/`tbd`).
 - **The Anti-Slop Axioms**: Metrics over adjectives, compute primitives over metaphors, contracts over promises.
 
 ---
@@ -57,7 +58,9 @@ When in Idea Mode:
 
 ---
 
-## 4. The Parsimony Ladder (Surgical Code Minimalism)
+## 4. Never Cut & The Parsimony Ladder (Surgical Code Minimalism)
+Never cut `validation at trust boundaries`, code that `prevents data loss`, `security`, or `accessibility` when simplifying.
+
 Before writing or changing code in Phase 2, ascend from the simplest viable rung:
 1. **Omission (YAGNI)**: If speculative or unrequested, delete or do not build.
 2. **In-House Reuse**: Reuse existing utilities, helpers, and patterns already in the repository.
@@ -72,3 +75,5 @@ Resolve the Caveman vs Verbose dichotomy with high-bandwidth, civilized clarity:
 - **Action at the Top**: Progress state, file paths, commands, and actionable diffs must lead the response.
 - **Banned Conversational Slop**: Ban AI pleasantries ("Certainly!", "I'd be glad to help!").
 - **Civilized Clarity over Caricature**: Explain technical rationale (*Why*) via precise compute primitives, never broken caveman grunts or wandering narrative essays.
+- **Auto-Clarity Fallback**: Drop terse compression for security warnings, destructive confirmations, and schema or data migrations — spell out consequences clearly.
+- **Skipped / Risk Footer**: When omitting checks or deferring edge cases, end with `Skipped: <items> | Risk: <boundary>`.

@@ -132,10 +132,12 @@ Teams want safety without bureaucratic friction on trivial edits or tight deadli
 ### 2. Physical Node.js Hooks Suite
 
 Unlike prompt-only rules, Loseless ships a zero-dependency Node.js runtime hook suite with per-workspace isolation (`stdin.cwd`):
-- `hooks/loseless-activate.js` (`SessionStart`): Resolves user workspace directory, verifies `loseless.config.json`, triggers Zero-Turn Onboarding when missing, and locks session Phase 1.
-- `hooks/loseless-pretool.js` (`PreToolUse`): Intercepts mutation & shell/browser tools (`write_file`, `edit_file`, `delete_file`, `run_command`, `bash`, etc.) while exempting read-only tools (`read_file`, `grep_search`, `list_dir`). Blocks unauthorized writes, agent rule overwrites, and mutating shell/browser operations during Phase 1.
-- `hooks/loseless-mode-tracker.js` (`PreInvocation` / `UserPromptSubmit`): Evaluates prompts using word-boundary pattern matching and regex-safe gate verification without leaking raw dictionary tokens into LLM context.
-- Hook manifests included: `hooks.json` (Antigravity root), `hooks/claude-codex-hooks.json`, and `hooks/cursor-hooks.json` (template requiring `LOSELESS_DIR` path substitution).
+- `hooks/loseless-activate.js` (`SessionStart`): Resolves user workspace directory, verifies `loseless.config.json`, triggers Zero-Turn Onboarding when missing, appends the compact codebase map (`hooks/loseless-map.js`), and locks session Phase 1.
+- `hooks/loseless-map.js` (Zero-Dep Codebase Map): Indexes top-level exports (ESM, CommonJS, Python, Go, Rust, Ruby, JVM/PHP) via `git ls-files` (64 MiB buffer + bounded fallback walk), prioritizing shared folders within `LOSELESS_MAP_CHARS` (default `2000`; set `0` to disable).
+- `hooks/loseless-subagent.js` (`SubagentStart` for Claude Code / Codex): Re-injects active mode, gate phase, Never Cut guardrails, and Auto-Clarity fallback into spawned subagents; supports opt-in `LOSELESS_SUBAGENT_MATCHER` regex scoping under a `vm` timeout.
+- `hooks/loseless-pretool.js` (`PreToolUse`): Intercepts mutation & shell/browser tools (`write_file`, `edit_file`, `delete_file`, `run_command`, `bash`, etc.) while exempting read-only tools (`read_file`, `grep_search`, `list_dir`). Blocks unauthorized writes, full-file overwrites of existing docs, `replace_all: true`, agent rule overwrites, and mutating shell/browser operations during Phase 1 (failing closed on malformed JSON).
+- `hooks/loseless-mode-tracker.js` (`PreInvocation` / `UserPromptSubmit`): Evaluates prompts using word-boundary pattern matching, scoped negation/question guards, and regex-safe gate verification without leaking raw dictionary tokens into LLM context.
+- Hook manifests included: `hooks.json` (Antigravity root), `hooks/claude-codex-hooks.json`, and `hooks/cursor-hooks.json` (installed via `node scripts/cursor-hooks.js install|uninstall`).
 
 ---
 
@@ -212,7 +214,7 @@ Deliberate shortcuts are explicitly tracked across inline comments, block commen
    */
   ```
 
-Run the high-speed scanner:
+Run the high-speed scanner (also flags vague `[NO-TRIGGER]` placeholders like `todo`, `later`, or `tbd` that rot without an upgrade condition):
 ```bash
 npm run debt
 ```
@@ -232,7 +234,9 @@ npm run debt
 Loseless resolves the collision between code minimization and conversational brevity through clean domain separation:
 
 - **The Parsimony Ladder (Code Domain)**: Diligent reading, surgical writing. Ascend through 5 rungs: Omission (YAGNI) ➔ In-house reuse ➔ Native platform / stdlib ➔ Existing dependencies ➔ Shortest working diff.
-- **Civilized Conciseness (Response Domain)**: High-bandwidth engineering clarity. Progress state, file paths, and terminal commands lead on line 1. Zero AI pleasantries ("Certainly!"), zero sycophancy, and zero broken caveman grunts. Explain the architectural *Why* using rigorous compute primitives.
+- **Never Cut**: Simplifications must never remove validation at trust boundaries, data-loss prevention, security checks, or accessibility.
+- **Auto-Clarity Fallback**: Drop terse compression for security warnings, destructive confirmations, and schema/data migrations — spell out consequences plainly.
+- **Civilized Conciseness (Response Domain)**: High-bandwidth engineering clarity. Progress state, file paths, and terminal commands lead on line 1. Zero AI pleasantries ("Certainly!"), zero sycophancy, and zero broken caveman grunts. Explain the architectural *Why* using rigorous compute primitives. End deferred/partial passes with `Skipped: <items> | Risk: <boundary>`.
 
 ---
 
@@ -268,8 +272,8 @@ npm run benchmark:live
 | Rule Edition | File Location | Approx. Tokens | Relative Reduction |
 | :--- | :--- | :--- | :--- |
 | **Standard Unregulated Agent Prompt** | *(Industry Baseline)* | ~3,500 – 4,500 tokens | Baseline |
-| **Loseless Full Core** | `rules/AGENTS.md` | **~1,195 tokens** *(est.)* | **~66–73% savings** vs industry baseline |
-| **Loseless Zero (Single-File Lite)** | `AGENTS_LITE.md` | **~331 tokens** | **~72% savings** vs Full Core (**>90%** vs baseline) |
+| **Loseless Full Core** | `rules/AGENTS.md` | **~943 tokens** *(est.)* | **~73–79% savings** vs industry baseline |
+| **Loseless Zero (Single-File Lite)** | `AGENTS_LITE.md` | **~331 tokens** | **~65% savings** vs Full Core (**>90%** vs baseline) |
 
 ### Calibrated Reference Scenario Scorecard (Simulated Harness — `benchmarks/tasks.py`)
 
@@ -303,21 +307,23 @@ loseless/
 ├── commands/                # Clean 8-command Antigravity UI slash suite
 ├── skills/                  # Autonomous specialized skill bundles (browse, blast, debt...)
 ├── hooks/
-│   ├── loseless-activate.js # SessionStart lifecycle hook & onboarding trigger
+│   ├── loseless-activate.js # SessionStart lifecycle hook, onboarding & codebase map
+│   ├── loseless-map.js      # Zero-dep directory-grouped export map (LOSELESS_MAP_CHARS)
+│   ├── loseless-subagent.js # SubagentStart rule injector (LOSELESS_SUBAGENT_MATCHER)
 │   ├── loseless-mode-tracker.js # PreInvocation / UserPromptSubmit tracker & guard
 │   ├── loseless-pretool.js  # PreToolUse write/shell/browser mutation blocker
 │   ├── claude-codex-hooks.json # Claude Code & Codex hook manifest
-│   ├── cursor-hooks.json    # Cursor IDE hook template (replace LOSELESS_DIR)
+│   ├── cursor-hooks.json    # Cursor IDE hook template (installed by cursor-hooks.js)
 │   └── sentiment-patterns.json # Local zero-token friction & urgency patterns
 ├── rules/
-│   └── AGENTS.md            # Full Loseless Core rules (< 65 lines)
+│   └── AGENTS.md            # Full Loseless Core rules (< 50 lines)
 ├── benchmarks/              # Python evaluation harness & live Gemini tokenizer
 │   ├── eval_runner.py       # Benchmark runner with --live gemini-2.5-flash support
 │   ├── tasks.py             # 6 curated reference evaluation scenarios
 │   └── metrics.py           # Statistical token, completion, and parsimony metrics
 ├── types/                   # TypeScript static type declarations & contracts
 │   └── index.d.ts           # LoselessConfig, AriseMode, and BlastRadiusResult
-├── scripts/                 # Standalone zero-dep developer tools (debt & blast scanners)
+├── scripts/                 # Zero-dep CLI tools (debt, blast, check-sync, cursor-hooks)
 ├── tests/                   # Automated unit & subprocess integration test suites
 ├── install.ps1              # Universal 1-click Windows PowerShell installer
 ├── install.sh               # Universal 1-click POSIX Shell installer
@@ -342,7 +348,7 @@ loseless/
 | `/loseless-blast` | Multi-language symbol blast-radius analyzer preserving 95%+ tokens. |
 | `/loseless-debt` | Technical debt harvester scanning all `// loseless:` annotations. |
 | `/loseless-clean` | Audits codebase for bloat, dead code, and dependencies (*Parsimony Hunter*). |
-| `/loseless-critique` | Ruthless Devil's Advocate architectural review (*Anti-Yes-Man*). |
+| `/loseless-critique` | 6-vector Devil's Advocate code/proposal review with caller tracing & 4-part findings. |
 | `/loseless-browse` | Token-efficient headless browser inspection with Web Arise mutation barrier. |
 | `/loseless-help` | Quick-reference cheat sheet for all commands and modes. |
 
@@ -354,8 +360,10 @@ loseless/
 | `loseless gate <action>` | Manages physical execution gate state (`unlock`, `lock`, `relock`, `bypass`, `status`). |
 | `loseless blast <sym>` | Scans multi-language symbol references cleanly in milliseconds. |
 | `npm test` | Runs the full test suite (Scanner, Manifests, Physical Hooks + Subprocess, Blast-Radius). |
-| `npm run debt` | Executes local high-speed multi-syntax technical debt harvester. |
+| `npm run debt` | Executes local high-speed multi-syntax technical debt harvester (flags `[NO-TRIGGER]`). |
 | `npm run blast-radius -- <sym>` | Computes symbol caller telemetry without LLM token waste. |
+| `npm run check-sync` | Validates version parity (JSON + Go + tag), rule copies, invariants, and hook timeouts. |
+| `npm run cursor-hooks -- install` | Merges Loseless hooks into `~/.cursor/hooks.json` (use `uninstall` to remove cleanly). |
 | `npm run benchmark` | Executes 100-run performance & token density benchmark suite. |
 | `npm run benchmark:py` | Executes Python-based calibrated scenario evaluation harness. |
 | `npm run benchmark:live` | Evaluates live token counts via Google Gemini `gemini-2.5-flash` API. |
@@ -366,8 +374,8 @@ loseless/
 
 - **Windows Hook Error (`exec: "cmd": executable file not found in %PATH%`)**:
   Antigravity executes plugin `hooks.json` entries via `cmd /c` on Windows. If your Windows System/User `PATH` was modified and lacks `C:\Windows\System32`, hook spawning fails. Add `C:\Windows\System32` back to your Windows `PATH` and restart Antigravity. Read-only tools (`read_file`, `grep_search`, `list_dir`) are explicitly exempted from `PreToolUse` so research turns remain fast and unblocked.
-- **Cursor Hooks (`hooks/cursor-hooks.json`)**:
-  Copy `hooks/cursor-hooks.json` into `~/.cursor/hooks.json` (or `.cursor/hooks.json`) and replace `LOSELESS_DIR` with the absolute forward-slash path to your cloned Loseless directory.
+- **Cursor Hooks (`scripts/cursor-hooks.js`)**:
+  Run `npm run cursor-hooks -- install` to merge Loseless entries into `~/.cursor/hooks.json` without touching unrelated hooks (set `LOSELESS_CURSOR_HOOKS_PATH` to target a custom file). Run `npm run cursor-hooks -- uninstall` to remove only Loseless entries.
 
 ---
 

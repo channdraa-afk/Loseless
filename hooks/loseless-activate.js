@@ -15,6 +15,7 @@ const {
   buildOnboardingDirective,
   emitHookMessage
 } = require('./loseless-mode-tracker');
+const { buildMap } = require('./loseless-map');
 
 function activate(options = {}) {
   const workspaceDir = resolveWorkspaceDir(options.stdinJson || null, options.workspaceDir || null);
@@ -48,6 +49,15 @@ function activate(options = {}) {
     }
 
     saveSession(session, workspaceDir);
+  }
+
+  try {
+    const map = buildMap(workspaceDir);
+    if (map) {
+      systemMessageText += `\n\n${map}`;
+    }
+  } catch (e) {
+    // Never fail SessionStart if map generation hits an unexpected filesystem error.
   }
 
   emitHookMessage('SessionStart', systemMessageText);

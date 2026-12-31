@@ -547,5 +547,6 @@ module.exports = {
   detectHost,
   emitHookMessage,
   emitPreToolDecision,
+  atomicWriteFileSync,
   DEFAULT_CONFIG,
 };

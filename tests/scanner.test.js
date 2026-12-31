@@ -1,7 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { DEBT_REGEX, INLINE_DEBT_REGEX, walk, scanFile } = require('../scripts/debt-scanner.js');
+const { DEBT_REGEX, INLINE_DEBT_REGEX, walk, scanFile, isVagueTrigger } = require('../scripts/debt-scanner.js');
 
 console.log('Running Loseless Scanner Test Suite (Multi-Syntax)...');
 
@@ -133,6 +133,29 @@ function worker() {}
   assert.strictEqual(results.length, 3, 'Must capture tagged JSDoc blocks and hyphenated inline debt while skipping untagged JSDoc');
   assert.strictEqual(results[1].format, 'jsdoc', 'Multiline JSDoc debt must emit format: jsdoc');
   console.log('  ✓ Hyphenated inline debt, @loseless tag guard, & JSDoc closing-trap prevention verified');
+}
+
+// Test 9: no-trigger rot check flags vague placeholders while accepting concrete ceilings/upgrades
+{
+  assert.strictEqual(isVagueTrigger('later', 'refactor'), true, 'Vague ceiling must flag noTrigger');
+  assert.strictEqual(isVagueTrigger('100 req/s', 'TBD'), true, 'Vague upgrade must flag noTrigger');
+  assert.strictEqual(isVagueTrigger('for now', 'cleanup'), true, 'Placeholder pair must flag noTrigger');
+  assert.strictEqual(isVagueTrigger('500 req/s', 'redis stream'), false, 'Concrete bound must not flag noTrigger');
+  assert.strictEqual(isVagueTrigger('regex-only export extraction', 'tree-sitter AST index if needed'), false, 'Qualitative ceiling/upgrade must not false-positive');
+
+  const tempNoTrig = path.join(__dirname, 'temp-notrigger.js');
+  // Split tag prefix so `npm run debt` on this repo does not flag its own test fixture.
+  const prefix = '// lose' + 'less: ';
+  fs.writeFileSync(tempNoTrig, `${prefix}[ceiling: later] -> upgrade: [fix later]\n${prefix}[ceiling: 100 items] -> upgrade: [stream]\n`, 'utf-8');
+  const results = [];
+  scanFile(tempNoTrig, results);
+  try {
+    fs.unlinkSync(tempNoTrig);
+  } catch (e) {}
+  assert.strictEqual(results.length, 2);
+  assert.strictEqual(results[0].noTrigger, true, 'scanFile must emit noTrigger: true for vague tag');
+  assert.strictEqual(results[1].noTrigger, false, 'scanFile must emit noTrigger: false for bounded tag');
+  console.log('  ✓ no-trigger rot-risk detection verified');
 }
 
 console.log('All Scanner Tests Passed Successfully.\n');

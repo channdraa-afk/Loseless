@@ -11,7 +11,7 @@ import (
 	"github.com/channdraa-afk/loseless/internal/blast"
 )
 
-const version = "1.4.0"
+const version = "2.0.0"
 const sessionTTLMs int64 = 10 * 60 * 1000
 
 type SessionState struct {

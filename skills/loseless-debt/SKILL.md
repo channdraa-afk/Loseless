@@ -48,4 +48,5 @@ When invoked (via `/loseless-debt` or "scan technical debt" or `npm run debt`):
    - **File & Line**: Source location.
    - **Ceiling / Constraint**: The operational capacity limit.
    - **Upgrade Path**: The exact recommended architectural upgrade.
-4. Outputs an actionable summary table and operational ceiling metrics.
+   - **Trigger Check (`[NO-TRIGGER]`)**: Flags vague placeholders (`todo`, `tbd`, `later`, `soon`, `eventually`, `for now`, `temporary`, `none`, `n/a`, empty) that rot without a real upgrade condition.
+4. Outputs an actionable summary table, operational ceiling metrics, and any `no-trigger` rot warnings.
