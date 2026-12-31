@@ -114,7 +114,7 @@ function isMutatingShellCommand(commandLine) {
   if (/\bsed\s+-i\b|\bnpm\s+(?:install|i|uninstall|rm|update|publish)\b|\bpip\s+install\b/i.test(cleaned)) {
     return true;
   }
-  if (/\bgit\s+(?:commit|push|reset|rebase|merge|cherry-pick|clean|rm|mv|checkout\s+--|restore|apply|am|branch\s+-[dD]|tag\s+-d)\b/i.test(cleaned)) {
+  if (/\bgit\s+(?:(?:commit|push|reset|rebase|merge|cherry-pick|clean|rm|mv|restore|apply|am|branch\s+-[dD]|tag\s+-d)\b|checkout\s+--(?=$|\s))/i.test(cleaned)) {
     return true;
   }
 

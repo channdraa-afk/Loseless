@@ -121,7 +121,7 @@ function calculateBlastRadius(targetSymbol, baseDir = process.cwd()) {
   const kindCounts = new Map([['definition', 0], ['import', 0], ['call-site', 0]]);
 
   // Universal word-boundary lookaround supporting standard words and special prefixes ($, @, #)
-  const escaped = targetSymbol.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const escaped = escapeRegExp(targetSymbol);
   const regex = new RegExp(`(?<![a-zA-Z0-9_])${escaped}(?![a-zA-Z0-9_])`, 'g');
 
   for (const file of files) {

@@ -325,6 +325,8 @@ try {
     'echo "hacked" > server.js',
     'sed -i "s/a/b/g" app.js',
     'git commit -m "sneaky"',
+    'git checkout -- README.md',
+    'git checkout -- .',
     'agent-browser click @e4',
     'agent-browser fill @e2 "test"'
   ];
