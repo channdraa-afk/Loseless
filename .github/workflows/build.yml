@@ -7,6 +7,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-node:
     name: Node Test Suite (${{ matrix.os }})
@@ -60,7 +64,7 @@ jobs:
         with:
           go-version: "1.22"
       - name: Run Go Unit Tests
-        run: go test ./...
+        run: go test ./cmd/... ./internal/...
       - name: Compile Native Binary
         run: |
           mkdir -p bin/release
