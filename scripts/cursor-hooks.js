@@ -37,11 +37,11 @@ function isLoselessEntry(entry) {
 }
 
 function loadTemplate(repoRoot = REPO_ROOT) {
-  const normalizedRoot = path.resolve(repoRoot).replace(/\\/g, '/');
-  // Escape double-quoted POSIX shell metacharacters; cmd.exe forbids '"' and treats '$' literally in quotes.
+  const resolvedRoot = path.resolve(repoRoot);
+  // Normalize slashes on Windows only; POSIX allows literal backslashes and needs shell escaping in double quotes.
   const shellRoot = process.platform === 'win32'
-    ? normalizedRoot
-    : normalizedRoot.replace(/[\\"$`]/g, '\\$&');
+    ? resolvedRoot.replace(/\\/g, '/')
+    : resolvedRoot.replace(/[\\"$`]/g, '\\$&');
   const parsed = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8').replace(/^\uFEFF/, ''));
   const resolvedHooks = {};
   for (const [eventName, entries] of Object.entries(parsed.hooks || {})) {

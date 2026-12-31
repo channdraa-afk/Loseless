@@ -150,7 +150,7 @@ function buildMap(root = process.cwd()) {
   const lines = [];
   let used = MAP_HEADER.length;
   let skipped = 0;
-  const footerFor = (count) => `\n(${count} more folders not listed)`;
+  const footerFor = (count) => `\n(${count} more folders not listed${timedOut ? '; scan cap reached' : ''})`;
   for (const [dir, perFile] of dirs) {
     const names = [...new Set(perFile.flatMap((n) => n.slice(0, perFile.length > 8 ? 1 : 3)))];
     const line = `${dir}/: ${names.slice(0, 30).join(', ')}${names.length > 30 ? ', ...' : ''}`;
