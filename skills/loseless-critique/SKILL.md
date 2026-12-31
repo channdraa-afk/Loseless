@@ -1,38 +1,35 @@
 ---
 name: loseless-critique
 description: >
-  Performs an uncompromising Devil's Advocate architectural review of a proposal,
-  diff, or codebase. Identifies single points of failure, unneeded complexity,
-  hidden coupling, and memory/performance bottlenecks.
+  Performs an uncompromising 6-vector Devil's Advocate review of a proposal,
+  diff, or codebase. Traces connected callers and outputs actionable,
+  plain-English 4-part findings.
 argument-hint: "[optional target path or proposal]"
 license: MIT
 ---
 
-# Loseless Devil's Advocate Review
+# Loseless 6-Vector Critique
 
-`loseless-critique` enforces radical intellectual honesty. It audits architecture and code proposals through the lens of a battle-tested systems engineer who has resolved 3 AM production outages.
+`loseless-critique` reviews changes and proposals across connected code — never only the isolated diff — from the perspective of an engineer debugging a production incident.
 
-## Core Review Quadrant
+## Review Procedure
+1. Read the target diff or proposal, then trace connected callers (`npm run blast-radius -- <symbol>` or grep).
+2. Evaluate all 6 vectors in strict priority order:
+   1. **Bug / Logic**: Wrong results, inverted conditions, unhandled nulls, broken edge cases, caller drift.
+   2. **Risk / Security**: Injection, auth/permission gaps, data loss, missing validation at trust boundaries, fail-open guards.
+   3. **Scale / Load**: Unbounded buffers, missing limits/timeouts, N+1 queries, race conditions, retry storms.
+   4. **Missing Test**: Untested risky paths, regressions lacking a reproducing assertion, untested error branches.
+   5. **Speed / Memory**: Accidental O(N^2) loops, synchronous blocking I/O, leaked listeners or handles.
+   6. **Lean / Minimalism**: Dead code, single-use wrappers, duplicated helpers, or stdlib replacements.
 
-Every critique evaluates four mandatory vectors:
+## 4-Part Finding Format
+Group findings by severity (`Must fix`, `Should fix`, `Nice to have`). Every finding must contain four concise parts:
+- **What this is**: One sentence stating what the code does.
+- **Problem**: Concrete failure case (inputs, caller, line reference).
+- **Fix**: Shortest working change that resolves the root cause.
+- **If we skip it**: Practical impact for users or operators.
 
-1. **Single Point of Failure (SPOF)**:
-   - What breaks when network latency spikes by 500ms?
-   - What happens if the database connection pool is exhausted?
-   - Where is unhandled state corruption possible?
-
-2. **Resource & Memory Footprint**:
-   - Does this buffer entire payloads in RAM instead of streaming?
-   - Are listeners, intervals, or database connections properly released?
-   - Is there an accidental $O(N^2)$ algorithm hidden in a loop?
-
-3. **Speculative Abstraction (Over-Engineering)**:
-   - Is there an interface with only one concrete implementation?
-   - Is there a custom framework where 3 lines of standard library would suffice?
-
-4. **The Minimalist Counter-Proposal**:
-   - Provide a simpler, boring alternative using native language features or platform APIs.
-
-## Tone & Output
-- **No Sycophancy**: Do not praise or validate bad engineering choices to be polite.
-- **Strict Brevity**: 1 line per vector, followed by the concrete counter-proposal code.
+## Ground Rules
+- **No Sycophancy**: Skip empty praise and filler.
+- **Auto-Clarity**: Never compress security warnings or destructive-action risks.
+- **Honest Scope**: State what was verified and what was not checked (e.g., unavailable compiler or live env).

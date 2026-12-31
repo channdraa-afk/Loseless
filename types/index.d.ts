@@ -83,6 +83,7 @@ export interface DebtItem {
   ceiling: string;
   upgrade: string;
   format: 'inline' | 'block' | 'jsdoc';
+  noTrigger?: boolean;
 }
 
 export interface GateSessionState {

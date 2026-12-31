@@ -37,6 +37,15 @@ const DEBT_REGEX = /(?:\/\/|#|--|\/\*\*?)\s*(?:lossless|loseless):\s*\[ceiling:\
 // Resilient inline regex supporting hyphens, @loseless without colon, missing brackets, whitespace, and alternate styles:
 const INLINE_DEBT_REGEX = /(?:\/\/|#|--|\/\*\*?)\s*(?:@?(?:loseless|lossless):|@(?:loseless|lossless)\b)\s*\[?(?:ceiling:\s*)?([^\n]+?)\]?\s*(?:-->|->|=>|➔)\s*\[?(?:upgrade:\s*)?([^\]\n\*\r]+?)\]?(?:\s*\*\/)?\s*$/i;
 
+// Flags triggerless placeholders that rot in production without an upgrade condition.
+const VAGUE_TRIGGER_RE = /^(?:todo|tbd|later|soon|eventually|for\s+now|temp(?:orary)?|fix\s+later|cleanup|none|n\/a|-|\?|\.{1,3})$/i;
+
+function isVagueTrigger(ceiling, upgrade) {
+  const c = String(ceiling || '').trim();
+  const u = String(upgrade || '').trim();
+  return !c || !u || VAGUE_TRIGGER_RE.test(c) || VAGUE_TRIGGER_RE.test(u);
+}
+
 function walk(dir, results = [], options = {}) {
   const includeDocs = Boolean(options.includeDocs);
   let list;
@@ -119,7 +128,8 @@ function scanFile(filePath, results) {
             line: jsDocStartLine,
             ceiling: jsDocCeiling,
             upgrade: jsDocUpgrade,
-            format: 'jsdoc'
+            format: 'jsdoc',
+            noTrigger: isVagueTrigger(jsDocCeiling, jsDocUpgrade)
           });
         }
         jsDocHasTag = false;
@@ -132,12 +142,15 @@ function scanFile(filePath, results) {
     // Standard format scan
     const legacyMatch = rawLine.match(DEBT_REGEX);
     if (legacyMatch) {
+      const ceiling = legacyMatch[1].trim();
+      const upgrade = legacyMatch[2].trim();
       results.push({
         file: path.relative(process.cwd(), filePath).replace(/\\/g, '/'),
         line: index + 1,
-        ceiling: legacyMatch[1].trim(),
-        upgrade: legacyMatch[2].trim(),
-        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline'
+        ceiling,
+        upgrade,
+        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline',
+        noTrigger: isVagueTrigger(ceiling, upgrade)
       });
       continue;
     }
@@ -145,12 +158,15 @@ function scanFile(filePath, results) {
     // Flexible inline comment scan
     const inlineMatch = rawLine.match(INLINE_DEBT_REGEX);
     if (inlineMatch && (rawLine.includes('->') || rawLine.includes('=>') || rawLine.includes('-->') || rawLine.includes('➔'))) {
+      const ceiling = inlineMatch[1].replace(/^ceiling:\s*/i, '').trim();
+      const upgrade = inlineMatch[2].replace(/^upgrade:\s*/i, '').trim();
       results.push({
         file: path.relative(process.cwd(), filePath).replace(/\\/g, '/'),
         line: index + 1,
-        ceiling: inlineMatch[1].replace(/^ceiling:\s*/i, '').trim(),
-        upgrade: inlineMatch[2].replace(/^upgrade:\s*/i, '').trim(),
-        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline'
+        ceiling,
+        upgrade,
+        format: /^\s*\/\*/.test(rawLine) ? 'block' : 'inline',
+        noTrigger: isVagueTrigger(ceiling, upgrade)
       });
     }
   }
@@ -178,18 +194,22 @@ function run(targetOverride = null, options = null) {
 
   console.log(`Found ${debts.length} documented debt item(s):\n`);
   debts.forEach((debt, idx) => {
-    console.log(`[#${idx + 1}] ${debt.file}:${debt.line}`);
+    const flag = debt.noTrigger ? ' [NO-TRIGGER]' : '';
+    console.log(`[#${idx + 1}] ${debt.file}:${debt.line}${flag}`);
     console.log(`  Ceiling : ${debt.ceiling}`);
     console.log(`  Upgrade : ${debt.upgrade}\n`);
   });
 
+  const noTriggerCount = debts.filter((d) => d.noTrigger).length;
   console.log('-------------------------------------------------------------');
-  console.log(`Summary: ${debts.length} total debt items identified in ${duration}ms.`);
-  console.log('Status : All shortcuts are bounded and explicitly tracked.\n');
+  console.log(`Summary: ${debts.length} total debt items identified in ${duration}ms (${noTriggerCount} no-trigger).`);
+  console.log(noTriggerCount > 0
+    ? 'Status : Warning — replace vague debt placeholders with concrete ceilings/upgrades.\n'
+    : 'Status : All shortcuts are bounded and explicitly tracked.\n');
 }
 
 if (require.main === module) {
   run();
 }
 
-module.exports = { walk, scanFile, run, DEBT_REGEX, INLINE_DEBT_REGEX };
+module.exports = { walk, scanFile, run, isVagueTrigger, DEBT_REGEX, INLINE_DEBT_REGEX };
