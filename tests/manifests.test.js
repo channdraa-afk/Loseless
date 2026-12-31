@@ -129,6 +129,33 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
 
     fs.writeFileSync(hooksPath, '{broken json', 'utf-8');
     assert.throws(() => installCursorHooks({ targetPath: hooksPath }), 'Malformed hooks.json must throw instead of wiping user hooks');
+
+    fs.writeFileSync(hooksPath, JSON.stringify({ version: 1, hooks: { preToolUse: { custom: true } } }), 'utf-8');
+    assert.throws(() => installCursorHooks({ targetPath: hooksPath }), 'Non-array hooks.preToolUse must throw instead of being overwritten');
+
+    fs.writeFileSync(hooksPath, JSON.stringify({ version: 1 }), 'utf-8');
+    assert.strictEqual(uninstallCursorHooks({ targetPath: hooksPath }).removed, 0, 'Uninstall on hooks-less config must succeed cleanly');
+
+    const specialPath = path.join(tmpDir, 'special.json');
+    const trickyRoot = path.join(tmpDir, 'dir$&"name');
+    installCursorHooks({ targetPath: specialPath, repoRoot: trickyRoot });
+    const specialOut = JSON.parse(fs.readFileSync(specialPath, 'utf-8'));
+    assert.ok(specialOut.hooks.preToolUse[0].command.includes('dir$&"name'), 'LOSELESS_DIR replacement must preserve literal $& and quotes');
+
+    const prevRefType = process.env.GITHUB_REF_TYPE;
+    const prevRefName = process.env.GITHUB_REF_NAME;
+    process.env.GITHUB_REF_TYPE = 'tag';
+    process.env.GITHUB_REF_NAME = 'v0.0.1';
+    try {
+      const mismatch = runSyncChecks(process.cwd());
+      assert.strictEqual(mismatch.ok, false, 'Mismatched release tag must fail check-sync');
+      assert.ok(mismatch.errors.some((e) => e.includes('Release tag v0.0.1')), 'check-sync must report tag mismatch');
+    } finally {
+      if (prevRefType === undefined) delete process.env.GITHUB_REF_TYPE;
+      else process.env.GITHUB_REF_TYPE = prevRefType;
+      if (prevRefName === undefined) delete process.env.GITHUB_REF_NAME;
+      else process.env.GITHUB_REF_NAME = prevRefName;
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

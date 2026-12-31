@@ -13,12 +13,15 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const MAX_FILES = 4000;
+const MAX_READ_BYTES = 65536;
+const MAX_SCAN_MS = 2000;
 const DEFAULT_BUDGET = 2000;
+const MAP_HEADER = 'Codebase map (reuse existing exports before adding new code):\n';
 const SRC = /\.(py|js|jsx|mjs|cjs|ts|tsx|go|rs|rb|java|kt|php|swift|cs)$/;
 const SKIP_DIR = /(^|\/)(node_modules|\.git|\.loseless|dist|build|out|vendor|venv|\.venv|__pycache__|coverage|\.next|target|migrations|versions|fixtures|tests?|__tests__|spec)(\/|$)/;
 const SKIP_FILE = /(^|\/)(test_[^/]*|[^/]*(_test|\.test|\.spec|\.gen|\.min|\.d)\.[a-z]+)$/;
 const NAME = /^(?:type\s+)?(?:[\w$]+\s+as\s+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)$/;
-const SAFE_PATH = /^[\w.@+$()[\]\/-]+$/;
+const SAFE_PATH = /^[\w .@+$()[\]\/-]+$/;
 const SHARED = /(util|helper|lib|common|shared|service|component|hook|core|model|schema|api)/i;
 
 const PATTERNS = {
@@ -44,10 +47,21 @@ const LANG = {
 };
 
 function getBudget() {
-  const raw = process.env.LOSELESS_MAP_CHARS;
-  if (raw === undefined || raw === '') return DEFAULT_BUDGET;
+  const raw = (process.env.LOSELESS_MAP_CHARS || '').trim();
+  if (!raw) return DEFAULT_BUDGET;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : DEFAULT_BUDGET;
+}
+
+function readHeadSync(filePath, maxBytes = MAX_READ_BYTES) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.toString('utf8', 0, bytesRead);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function listFiles(root) {
@@ -108,16 +122,22 @@ function buildMap(root = process.cwd()) {
 
   const files = listFiles(root)
     .filter((f) => SAFE_PATH.test(f) && SRC.test(f) && !SKIP_DIR.test(f) && !SKIP_FILE.test(f))
-    .slice(0, MAX_FILES)
-    .sort((a, b) => (SHARED.test(b) - SHARED.test(a)) || a.localeCompare(b));
+    .sort((a, b) => (SHARED.test(b) - SHARED.test(a)) || a.localeCompare(b))
+    .slice(0, MAX_FILES);
 
+  const startedAt = Date.now();
   const dirs = new Map();
+  let timedOut = false;
   for (const f of files) {
+    if (Date.now() - startedAt > MAX_SCAN_MS) {
+      timedOut = true;
+      break;
+    }
     let text;
     try {
       const fullPath = path.join(root, f);
       if (!fs.lstatSync(fullPath).isFile()) continue;
-      text = fs.readFileSync(fullPath, 'utf8').slice(0, 65536);
+      text = readHeadSync(fullPath);
     } catch (e) {
       continue;
     }
@@ -129,23 +149,34 @@ function buildMap(root = process.cwd()) {
   }
 
   const lines = [];
-  let used = 0;
+  let used = MAP_HEADER.length;
   let skipped = 0;
-  for (const [dir, perFile] of dirs) {
+  const dirEntries = [...dirs.entries()];
+  const footerFor = (count) => `\n(${count} more folders not listed)`;
+  for (let i = 0; i < dirEntries.length; i++) {
+    const [dir, perFile] = dirEntries[i];
     const names = [...new Set(perFile.flatMap((n) => n.slice(0, perFile.length > 8 ? 1 : 3)))];
     const line = `${dir}/: ${names.slice(0, 30).join(', ')}${names.length > 30 ? ', ...' : ''}`;
-    if (used + line.length > budget) {
+    const lineCost = (lines.length > 0 ? 1 : 0) + line.length;
+    const reserveFooter = (skipped > 0 || i < dirEntries.length - 1 || timedOut) ? footerFor(dirEntries.length).length : 0;
+    if (used + lineCost + reserveFooter > budget) {
       skipped++;
       continue;
     }
     lines.push(line);
-    used += line.length + 1;
+    used += lineCost;
   }
 
   if (!lines.length) return '';
-  return 'Codebase map (reuse existing exports before adding new code):\n' +
-    lines.join('\n') +
-    (skipped ? `\n(${skipped} more folders not listed)` : '');
+  let result = MAP_HEADER + lines.join('\n');
+  if (skipped > 0) {
+    const footer = footerFor(skipped);
+    if (result.length + footer.length <= budget) result += footer;
+  } else if (timedOut) {
+    const note = '\n(partial map; scan cap reached)';
+    if (result.length + note.length <= budget) result += note;
+  }
+  return result;
 }
 
 module.exports = { buildMap, namesIn };

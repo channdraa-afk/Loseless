@@ -784,8 +784,10 @@ try {
   try {
     fs.mkdirSync(path.join(tempRepo, 'utils'), { recursive: true });
     fs.mkdirSync(path.join(tempRepo, 'features'), { recursive: true });
+    fs.mkdirSync(path.join(tempRepo, 'src', 'my utils'), { recursive: true });
     fs.mkdirSync(path.join(tempRepo, 'tests'), { recursive: true });
     fs.writeFileSync(path.join(tempRepo, 'utils', 'hash.js'), 'function hashToken() {}\nmodule.exports = { hashToken };\n', 'utf-8');
+    fs.writeFileSync(path.join(tempRepo, 'src', 'my utils', 'helper.js'), 'export function spacedHelper() {}\n', 'utf-8');
     fs.writeFileSync(path.join(tempRepo, 'features', 'billing.ts'), 'export function chargeCard() {}\n', 'utf-8');
     fs.writeFileSync(path.join(tempRepo, 'tests', 'ignored.js'), 'export function hiddenTestHelper() {}\n', 'utf-8');
 
@@ -794,14 +796,37 @@ try {
     delete process.env.LOSELESS_MAP_CHARS;
     const map = buildMap(tempRepo);
     assert.ok(map.includes('utils/: hashToken'), 'Map must index CommonJS module.exports');
+    assert.ok(map.includes('spacedHelper'), 'Map must index paths containing spaces');
     assert.ok(map.includes('features/: chargeCard'), 'Map must index ESM exports');
     assert.ok(!map.includes('hiddenTestHelper'), 'Map must skip tests/ directories');
     assert.ok(map.indexOf('utils/') < map.indexOf('features/'), 'Shared folders must be listed before feature folders');
+
+    process.env.LOSELESS_MAP_CHARS = '   ';
+    assert.ok(buildMap(tempRepo).includes('hashToken'), 'Whitespace LOSELESS_MAP_CHARS must fall back to default budget');
+
+    process.env.LOSELESS_MAP_CHARS = '120';
+    const capped = buildMap(tempRepo);
+    assert.ok(capped.length <= 120, `Map must stay within LOSELESS_MAP_CHARS including header/footer (got ${capped.length})`);
 
     process.env.LOSELESS_MAP_CHARS = '0';
     assert.strictEqual(buildMap(tempRepo), '', 'LOSELESS_MAP_CHARS=0 must disable map output');
     if (prevBudget === undefined) delete process.env.LOSELESS_MAP_CHARS;
     else process.env.LOSELESS_MAP_CHARS = prevBudget;
+
+    // Sort must precede MAX_FILES slice (4000+) so shared src/core/ survives alphabetical aaa/ flood
+    const bigRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-map-big-'));
+    try {
+      fs.mkdirSync(path.join(bigRepo, 'aaa'), { recursive: true });
+      fs.mkdirSync(path.join(bigRepo, 'src', 'core'), { recursive: true });
+      for (let i = 0; i < 4002; i++) {
+        fs.writeFileSync(path.join(bigRepo, 'aaa', `f${String(i).padStart(4, '0')}.js`), 'export const x = 1;\n', 'utf-8');
+      }
+      fs.writeFileSync(path.join(bigRepo, 'src', 'core', 'entry.js'), 'export function coreInit() {}\n', 'utf-8');
+      const bigMap = buildMap(bigRepo);
+      assert.ok(bigMap.includes('src/core/: coreInit'), 'Shared src/core/ must survive >4000 alphabetical files');
+    } finally {
+      fs.rmSync(bigRepo, { recursive: true, force: true });
+    }
 
     const childEnv = { ...process.env, LOSELESS_WORKSPACE_DIR: tempRepo };
     delete childEnv.LOSELESS_SESSION_DIR;
@@ -832,9 +857,9 @@ try {
 
     const subScript = path.join(process.cwd(), 'hooks', 'loseless-subagent.js');
     const plain = spawnSync(process.execPath, [subScript], {
-      cwd: tempRepo,
+      cwd: process.cwd(),
       env: baseEnv,
-      input: '',
+      input: JSON.stringify({ cwd: tempRepo }),
       encoding: 'utf-8',
       timeout: 5000
     });
@@ -842,6 +867,16 @@ try {
     const plainOut = JSON.parse(plain.stdout);
     assert.strictEqual(plainOut.hookSpecificOutput.hookEventName, 'SubagentStart');
     assert.ok(plainOut.hookSpecificOutput.additionalContext.includes('Phase 1'));
+
+    const wsMatcherEnv = { ...baseEnv, LOSELESS_SUBAGENT_MATCHER: '   ' };
+    const wsMatcher = spawnSync(process.execPath, [subScript], {
+      cwd: process.cwd(),
+      env: wsMatcherEnv,
+      input: JSON.stringify({ cwd: tempRepo, agent_type: 'Explore' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(wsMatcher.status, 0);
+    assert.ok(wsMatcher.stdout.includes('SubagentStart'), 'Whitespace LOSELESS_SUBAGENT_MATCHER must be treated as unset');
 
     const matchEnv = { ...baseEnv, LOSELESS_SUBAGENT_MATCHER: 'explore|research' };
     const matched = spawnSync(process.execPath, [subScript], {
@@ -874,13 +909,13 @@ try {
 
     fs.writeFileSync(path.join(tempRepo, 'loseless.config.json'), JSON.stringify({ ariseMode: 'off' }), 'utf-8');
     const offRes = spawnSync(process.execPath, [subScript], {
-      cwd: tempRepo,
+      cwd: process.cwd(),
       env: baseEnv,
-      input: '',
+      input: JSON.stringify({ cwd: tempRepo }),
       encoding: 'utf-8'
     });
     assert.strictEqual(offRes.status, 0);
-    assert.strictEqual(offRes.stdout.trim(), '', 'ariseMode: off must inject nothing into subagents');
+    assert.strictEqual(offRes.stdout.trim(), '', 'ariseMode: off in stdin.cwd must inject nothing even when hook cwd differs');
     console.log('  ✓ SubagentStart context injection, matcher scoping, bad-regex fail-open, and off mode verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });

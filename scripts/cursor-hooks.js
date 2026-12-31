@@ -9,6 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { atomicWriteFileSync } = require('../hooks/loseless-mode-tracker');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const TEMPLATE_PATH = path.join(REPO_ROOT, 'hooks', 'cursor-hooks.json');
@@ -24,14 +25,11 @@ function readJsonOrNull(filePath) {
   return JSON.parse(raw);
 }
 
-function atomicWriteJson(filePath, data) {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+function writeJsonAtomic(filePath, data) {
+  const ok = atomicWriteFileSync(filePath, JSON.stringify(data, null, 2) + '\n');
+  if (!ok) {
+    throw new Error(`Failed to write Cursor hooks atomically to ${filePath}.`);
   }
-  const tmpPath = path.join(dir, `.hooks.tmp.${process.pid}.${Date.now()}`);
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmpPath, filePath);
 }
 
 function isLoselessEntry(entry) {
@@ -40,8 +38,17 @@ function isLoselessEntry(entry) {
 
 function loadTemplate(repoRoot = REPO_ROOT) {
   const normalizedRoot = path.resolve(repoRoot).replace(/\\/g, '/');
-  const raw = fs.readFileSync(TEMPLATE_PATH, 'utf8').replace(/^\uFEFF/, '');
-  return JSON.parse(raw.replace(/LOSELESS_DIR/g, normalizedRoot));
+  const parsed = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8').replace(/^\uFEFF/, ''));
+  const resolvedHooks = {};
+  for (const [eventName, entries] of Object.entries(parsed.hooks || {})) {
+    resolvedHooks[eventName] = entries.map((entry) => ({
+      ...entry,
+      command: typeof entry.command === 'string'
+        ? entry.command.replace(/LOSELESS_DIR/g, () => normalizedRoot)
+        : entry.command
+    }));
+  }
+  return { ...parsed, hooks: resolvedHooks };
 }
 
 function installCursorHooks(options = {}) {
@@ -52,20 +59,24 @@ function installCursorHooks(options = {}) {
   if (existing !== null && (typeof existing !== 'object' || Array.isArray(existing))) {
     throw new Error(`Invalid Cursor hooks schema at ${targetPath}: expected JSON object.`);
   }
+  if (existing && existing.hooks !== undefined && (typeof existing.hooks !== 'object' || existing.hooks === null || Array.isArray(existing.hooks))) {
+    throw new Error(`Invalid Cursor hooks schema at ${targetPath}: expected hooks object.`);
+  }
 
   const merged = existing ? { ...existing } : { version: template.version || 1 };
   if (!merged.version) merged.version = template.version || 1;
-  const hooks = existing && existing.hooks && typeof existing.hooks === 'object' && !Array.isArray(existing.hooks)
-    ? { ...existing.hooks }
-    : {};
+  const hooks = existing && existing.hooks ? { ...existing.hooks } : {};
 
   for (const [eventName, entries] of Object.entries(template.hooks || {})) {
+    if (hooks[eventName] !== undefined && !Array.isArray(hooks[eventName])) {
+      throw new Error(`Invalid Cursor hooks schema at ${targetPath}: hooks.${eventName} must be an array.`);
+    }
     const current = Array.isArray(hooks[eventName]) ? hooks[eventName].filter((e) => !isLoselessEntry(e)) : [];
     hooks[eventName] = [...current, ...entries];
   }
   merged.hooks = hooks;
 
-  atomicWriteJson(targetPath, merged);
+  writeJsonAtomic(targetPath, merged);
   return { targetPath, events: Object.keys(template.hooks || {}) };
 }
 
@@ -75,8 +86,14 @@ function uninstallCursorHooks(options = {}) {
   if (existing === null) {
     return { targetPath, removed: 0, existed: false };
   }
-  if (typeof existing !== 'object' || Array.isArray(existing) || !existing.hooks || typeof existing.hooks !== 'object') {
-    throw new Error(`Invalid Cursor hooks schema at ${targetPath}: expected JSON object with hooks.`);
+  if (typeof existing !== 'object' || Array.isArray(existing)) {
+    throw new Error(`Invalid Cursor hooks schema at ${targetPath}: expected JSON object.`);
+  }
+  if (existing.hooks === undefined) {
+    return { targetPath, removed: 0, existed: true };
+  }
+  if (existing.hooks === null || typeof existing.hooks !== 'object' || Array.isArray(existing.hooks)) {
+    throw new Error(`Invalid Cursor hooks schema at ${targetPath}: expected hooks object.`);
   }
 
   let removed = 0;
@@ -96,8 +113,7 @@ function uninstallCursorHooks(options = {}) {
     if (kept.length > 0) nextHooks[eventName] = kept;
   }
 
-  const updated = { ...existing, hooks: nextHooks };
-  atomicWriteJson(targetPath, updated);
+  writeJsonAtomic(targetPath, { ...existing, hooks: nextHooks });
   return { targetPath, removed, existed: true };
 }
 

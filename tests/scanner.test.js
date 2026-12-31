@@ -144,7 +144,9 @@ function worker() {}
   assert.strictEqual(isVagueTrigger('regex-only export extraction', 'tree-sitter AST index if needed'), false, 'Qualitative ceiling/upgrade must not false-positive');
 
   const tempNoTrig = path.join(__dirname, 'temp-notrigger.js');
-  fs.writeFileSync(tempNoTrig, '// loseless: [ceiling: later] -> upgrade: [fix later]\n// loseless: [ceiling: 100 items] -> upgrade: [stream]\n', 'utf-8');
+  // Split tag prefix so `npm run debt` on this repo does not flag its own test fixture.
+  const prefix = '// lose' + 'less: ';
+  fs.writeFileSync(tempNoTrig, `${prefix}[ceiling: later] -> upgrade: [fix later]\n${prefix}[ceiling: 100 items] -> upgrade: [stream]\n`, 'utf-8');
   const results = [];
   scanFile(tempNoTrig, results);
   try {

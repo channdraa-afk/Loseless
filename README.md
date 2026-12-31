@@ -272,8 +272,8 @@ npm run benchmark:live
 | Rule Edition | File Location | Approx. Tokens | Relative Reduction |
 | :--- | :--- | :--- | :--- |
 | **Standard Unregulated Agent Prompt** | *(Industry Baseline)* | ~3,500 – 4,500 tokens | Baseline |
-| **Loseless Full Core** | `rules/AGENTS.md` | **~1,195 tokens** *(est.)* | **~66–73% savings** vs industry baseline |
-| **Loseless Zero (Single-File Lite)** | `AGENTS_LITE.md` | **~331 tokens** | **~72% savings** vs Full Core (**>90%** vs baseline) |
+| **Loseless Full Core** | `rules/AGENTS.md` | **~943 tokens** *(est.)* | **~73–79% savings** vs industry baseline |
+| **Loseless Zero (Single-File Lite)** | `AGENTS_LITE.md` | **~331 tokens** | **~65% savings** vs Full Core (**>90%** vs baseline) |
 
 ### Calibrated Reference Scenario Scorecard (Simulated Harness — `benchmarks/tasks.py`)
 

@@ -27,7 +27,7 @@ function buildSubagentContext(config, session) {
 }
 
 function compileMatcher(raw) {
-  if (!raw) return null;
+  if (!raw || !raw.trim()) return null;
   try {
     return new RegExp(raw, 'i');
   } catch (e) {
@@ -60,11 +60,7 @@ function emitSubagentContext(stdinJson = null, matcherRe = compileMatcher(proces
 
 if (require.main === module) {
   const matcherRe = compileMatcher(process.env.LOSELESS_SUBAGENT_MATCHER);
-  if (!matcherRe) {
-    // Fast stdin-independent path avoids Windows pipe stalls when no matcher is configured.
-    emitSubagentContext(null, null);
-    process.exit(0);
-  }
+  // Always read stdin so resolveWorkspaceDir honors stdin.cwd even when no matcher is set.
   readStdinPayload(1000).then(({ json }) => {
     emitSubagentContext(json, matcherRe);
     process.exit(0);
