@@ -778,6 +778,115 @@ try {
   }
 }
 
+// Test 27: Zero-dependency codebase map prioritizes shared dirs, supports CJS/ESM, and obeys LOSELESS_MAP_CHARS=0
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-map-'));
+  try {
+    fs.mkdirSync(path.join(tempRepo, 'utils'), { recursive: true });
+    fs.mkdirSync(path.join(tempRepo, 'features'), { recursive: true });
+    fs.mkdirSync(path.join(tempRepo, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(tempRepo, 'utils', 'hash.js'), 'function hashToken() {}\nmodule.exports = { hashToken };\n', 'utf-8');
+    fs.writeFileSync(path.join(tempRepo, 'features', 'billing.ts'), 'export function chargeCard() {}\n', 'utf-8');
+    fs.writeFileSync(path.join(tempRepo, 'tests', 'ignored.js'), 'export function hiddenTestHelper() {}\n', 'utf-8');
+
+    const { buildMap } = require('../hooks/loseless-map');
+    const prevBudget = process.env.LOSELESS_MAP_CHARS;
+    delete process.env.LOSELESS_MAP_CHARS;
+    const map = buildMap(tempRepo);
+    assert.ok(map.includes('utils/: hashToken'), 'Map must index CommonJS module.exports');
+    assert.ok(map.includes('features/: chargeCard'), 'Map must index ESM exports');
+    assert.ok(!map.includes('hiddenTestHelper'), 'Map must skip tests/ directories');
+    assert.ok(map.indexOf('utils/') < map.indexOf('features/'), 'Shared folders must be listed before feature folders');
+
+    process.env.LOSELESS_MAP_CHARS = '0';
+    assert.strictEqual(buildMap(tempRepo), '', 'LOSELESS_MAP_CHARS=0 must disable map output');
+    if (prevBudget === undefined) delete process.env.LOSELESS_MAP_CHARS;
+    else process.env.LOSELESS_MAP_CHARS = prevBudget;
+
+    const childEnv = { ...process.env, LOSELESS_WORKSPACE_DIR: tempRepo };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_MAP_CHARS;
+    const actProc = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-activate.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({ cwd: tempRepo }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(actProc.status, 0);
+    assert.ok(actProc.stdout.includes('Codebase map'), 'SessionStart must include codebase map when exports exist');
+    console.log('  ✓ Codebase map indexing, shared-folder priority, and LOSELESS_MAP_CHARS=0 verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 28: SubagentStart hook injects rules, respects LOSELESS_SUBAGENT_MATCHER, skips off mode, and fails open on bad regex
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-subagent-'));
+  try {
+    const baseEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: process.cwd() };
+    delete baseEnv.LOSELESS_SESSION_DIR;
+    delete baseEnv.LOSELESS_WORKSPACE_DIR;
+    delete baseEnv.LOSELESS_SUBAGENT_MATCHER;
+    delete baseEnv.CURSOR_VERSION;
+
+    const subScript = path.join(process.cwd(), 'hooks', 'loseless-subagent.js');
+    const plain = spawnSync(process.execPath, [subScript], {
+      cwd: tempRepo,
+      env: baseEnv,
+      input: '',
+      encoding: 'utf-8',
+      timeout: 5000
+    });
+    assert.strictEqual(plain.status, 0);
+    const plainOut = JSON.parse(plain.stdout);
+    assert.strictEqual(plainOut.hookSpecificOutput.hookEventName, 'SubagentStart');
+    assert.ok(plainOut.hookSpecificOutput.additionalContext.includes('Phase 1'));
+
+    const matchEnv = { ...baseEnv, LOSELESS_SUBAGENT_MATCHER: 'explore|research' };
+    const matched = spawnSync(process.execPath, [subScript], {
+      cwd: tempRepo,
+      env: matchEnv,
+      input: JSON.stringify({ cwd: tempRepo, agent_type: 'Explore' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(matched.status, 0);
+    assert.ok(matched.stdout.includes('SubagentStart'), 'Matching agent_type must receive subagent context');
+
+    const skipped = spawnSync(process.execPath, [subScript], {
+      cwd: tempRepo,
+      env: matchEnv,
+      input: JSON.stringify({ cwd: tempRepo, agent_type: 'formatter' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(skipped.status, 0);
+    assert.strictEqual(skipped.stdout.trim(), '', 'Non-matching agent_type must be skipped');
+
+    const badRegexEnv = { ...baseEnv, LOSELESS_SUBAGENT_MATCHER: '[invalid(' };
+    const badRegex = spawnSync(process.execPath, [subScript], {
+      cwd: tempRepo,
+      env: badRegexEnv,
+      input: JSON.stringify({ cwd: tempRepo, agent_type: 'formatter' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(badRegex.status, 0);
+    assert.ok(badRegex.stdout.includes('SubagentStart'), 'Invalid matcher regex must fail open and inject context');
+
+    fs.writeFileSync(path.join(tempRepo, 'loseless.config.json'), JSON.stringify({ ariseMode: 'off' }), 'utf-8');
+    const offRes = spawnSync(process.execPath, [subScript], {
+      cwd: tempRepo,
+      env: baseEnv,
+      input: '',
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(offRes.status, 0);
+    assert.strictEqual(offRes.stdout.trim(), '', 'ariseMode: off must inject nothing into subagents');
+    console.log('  ✓ SubagentStart context injection, matcher scoping, bad-regex fail-open, and off mode verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
 // Final isolated test sandbox cleanup
 try {
   if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
