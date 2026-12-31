@@ -136,11 +136,17 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
     fs.writeFileSync(hooksPath, JSON.stringify({ version: 1 }), 'utf-8');
     assert.strictEqual(uninstallCursorHooks({ targetPath: hooksPath }).removed, 0, 'Uninstall on hooks-less config must succeed cleanly');
 
+    const rawNoop = '{"version":1,"hooks":{"preToolUse":[{"command":"node custom.js"}]}}';
+    fs.writeFileSync(hooksPath, rawNoop, 'utf-8');
+    assert.strictEqual(uninstallCursorHooks({ targetPath: hooksPath }).removed, 0);
+    assert.strictEqual(fs.readFileSync(hooksPath, 'utf-8'), rawNoop, 'No-op uninstall must not rewrite unchanged hooks.json');
+
     const specialPath = path.join(tmpDir, 'special.json');
     const trickyRoot = path.join(tmpDir, 'dir$&"name');
     installCursorHooks({ targetPath: specialPath, repoRoot: trickyRoot });
     const specialOut = JSON.parse(fs.readFileSync(specialPath, 'utf-8'));
-    assert.ok(specialOut.hooks.preToolUse[0].command.includes('dir$&"name'), 'LOSELESS_DIR replacement must preserve literal $& and quotes');
+    const expectedSub = process.platform === 'win32' ? 'dir$&"name' : 'dir\\$&\\"name';
+    assert.ok(specialOut.hooks.preToolUse[0].command.includes(expectedSub), `LOSELESS_DIR replacement must preserve/escape $& and quotes (expected ${expectedSub})`);
 
     const prevRefType = process.env.GITHUB_REF_TYPE;
     const prevRefName = process.env.GITHUB_REF_NAME;

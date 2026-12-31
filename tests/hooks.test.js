@@ -808,6 +808,21 @@ try {
     const capped = buildMap(tempRepo);
     assert.ok(capped.length <= 120, `Map must stay within LOSELESS_MAP_CHARS including header/footer (got ${capped.length})`);
 
+    // Exact-fit budget must include all folders without dropping one for an unneeded footer
+    const tightRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-map-tight-'));
+    try {
+      fs.mkdirSync(path.join(tightRepo, 'utils'), { recursive: true });
+      fs.mkdirSync(path.join(tightRepo, 'ui'), { recursive: true });
+      fs.writeFileSync(path.join(tightRepo, 'utils', 'u.js'), 'export function sharedHelper() {}\n', 'utf-8');
+      fs.writeFileSync(path.join(tightRepo, 'ui', 'c.js'), 'export const x = 1;\n', 'utf-8');
+      delete process.env.LOSELESS_MAP_CHARS;
+      const full = buildMap(tightRepo);
+      process.env.LOSELESS_MAP_CHARS = String(full.length + 2);
+      assert.strictEqual(buildMap(tightRepo), full, 'Map fitting under budget must not drop folders for an unused footer');
+    } finally {
+      fs.rmSync(tightRepo, { recursive: true, force: true });
+    }
+
     process.env.LOSELESS_MAP_CHARS = '0';
     assert.strictEqual(buildMap(tempRepo), '', 'LOSELESS_MAP_CHARS=0 must disable map output');
     if (prevBudget === undefined) delete process.env.LOSELESS_MAP_CHARS;

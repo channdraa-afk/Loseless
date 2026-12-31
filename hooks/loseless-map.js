@@ -75,14 +75,13 @@ function listFiles(root) {
       maxBuffer: 64 * 1024 * 1024
     })
       .split('\n')
-      .filter(Boolean)
-      .slice(0, MAX_FILES * 5);
+      .filter(Boolean);
     if (tracked.length) return tracked;
   } catch (e) { /* not a git repo: fall back to bounded directory walk */ }
 
   const out = [];
   (function walk(dir, depth) {
-    if (depth > 6 || out.length > MAX_FILES * 5) return;
+    if (depth > 6 || out.length >= MAX_FILES * 5) return;
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -94,7 +93,7 @@ function listFiles(root) {
       const rel = path.relative(root, path.join(dir, ent.name)).replace(/\\/g, '/');
       if (ent.isDirectory()) {
         if (!SKIP_DIR.test(rel + '/')) walk(path.join(dir, ent.name), depth + 1);
-      } else {
+      } else if (SRC.test(rel) && !SKIP_FILE.test(rel)) {
         out.push(rel);
       }
     }
@@ -151,15 +150,12 @@ function buildMap(root = process.cwd()) {
   const lines = [];
   let used = MAP_HEADER.length;
   let skipped = 0;
-  const dirEntries = [...dirs.entries()];
   const footerFor = (count) => `\n(${count} more folders not listed)`;
-  for (let i = 0; i < dirEntries.length; i++) {
-    const [dir, perFile] = dirEntries[i];
+  for (const [dir, perFile] of dirs) {
     const names = [...new Set(perFile.flatMap((n) => n.slice(0, perFile.length > 8 ? 1 : 3)))];
     const line = `${dir}/: ${names.slice(0, 30).join(', ')}${names.length > 30 ? ', ...' : ''}`;
     const lineCost = (lines.length > 0 ? 1 : 0) + line.length;
-    const reserveFooter = (skipped > 0 || i < dirEntries.length - 1 || timedOut) ? footerFor(dirEntries.length).length : 0;
-    if (used + lineCost + reserveFooter > budget) {
+    if (used + lineCost > budget) {
       skipped++;
       continue;
     }
@@ -168,15 +164,23 @@ function buildMap(root = process.cwd()) {
   }
 
   if (!lines.length) return '';
-  let result = MAP_HEADER + lines.join('\n');
   if (skipped > 0) {
-    const footer = footerFor(skipped);
-    if (result.length + footer.length <= budget) result += footer;
-  } else if (timedOut) {
-    const note = '\n(partial map; scan cap reached)';
-    if (result.length + note.length <= budget) result += note;
+    while (lines.length > 0 && (MAP_HEADER + lines.join('\n') + footerFor(skipped)).length > budget) {
+      lines.pop();
+      skipped++;
+    }
+    if (!lines.length) return '';
+    return MAP_HEADER + lines.join('\n') + footerFor(skipped);
   }
-  return result;
+  if (timedOut) {
+    const note = '\n(partial map; scan cap reached)';
+    while (lines.length > 0 && (MAP_HEADER + lines.join('\n') + note).length > budget) {
+      lines.pop();
+    }
+    if (!lines.length) return '';
+    return MAP_HEADER + lines.join('\n') + note;
+  }
+  return MAP_HEADER + lines.join('\n');
 }
 
 module.exports = { buildMap, namesIn };

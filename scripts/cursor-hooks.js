@@ -38,13 +38,17 @@ function isLoselessEntry(entry) {
 
 function loadTemplate(repoRoot = REPO_ROOT) {
   const normalizedRoot = path.resolve(repoRoot).replace(/\\/g, '/');
+  // Escape double-quoted POSIX shell metacharacters; cmd.exe forbids '"' and treats '$' literally in quotes.
+  const shellRoot = process.platform === 'win32'
+    ? normalizedRoot
+    : normalizedRoot.replace(/[\\"$`]/g, '\\$&');
   const parsed = JSON.parse(fs.readFileSync(TEMPLATE_PATH, 'utf8').replace(/^\uFEFF/, ''));
   const resolvedHooks = {};
   for (const [eventName, entries] of Object.entries(parsed.hooks || {})) {
     resolvedHooks[eventName] = entries.map((entry) => ({
       ...entry,
       command: typeof entry.command === 'string'
-        ? entry.command.replace(/LOSELESS_DIR/g, () => normalizedRoot)
+        ? entry.command.replace(/LOSELESS_DIR/g, () => shellRoot)
         : entry.command
     }));
   }
@@ -113,6 +117,9 @@ function uninstallCursorHooks(options = {}) {
     if (kept.length > 0) nextHooks[eventName] = kept;
   }
 
+  if (removed === 0) {
+    return { targetPath, removed: 0, existed: true };
+  }
   writeJsonAtomic(targetPath, { ...existing, hooks: nextHooks });
   return { targetPath, removed, existed: true };
 }
