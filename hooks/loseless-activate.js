@@ -12,7 +12,8 @@ const {
   readStdinPayload,
   resolveWorkspaceDir,
   hasWorkspaceConfig,
-  buildOnboardingDirective
+  buildOnboardingDirective,
+  emitHookMessage
 } = require('./loseless-mode-tracker');
 
 function activate(options = {}) {
@@ -41,36 +42,22 @@ function activate(options = {}) {
     systemMessageText = `[Loseless] Active. Mode: ${mode} | Gate Token: '${keyword}' | Cognitive Discipline: Active`;
 
     // Proactive Zero-Turn Onboarding Directive
+    session.onboardingPrompted = true;
     if (!configExists) {
-      session.onboardingPrompted = true;
       systemMessageText += buildOnboardingDirective(config, workspaceDir);
-    } else {
-      session.onboardingPrompted = true;
     }
 
     saveSession(session, workspaceDir);
   }
 
-  if (process.stdout.isTTY) {
-    console.log(systemMessageText);
-  } else {
-    // Antigravity SessionStart stdout contract
-    const payload = {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: systemMessageText
-          }
-        }
-      ]
-    };
-    process.stdout.write(JSON.stringify(payload));
-  }
+  emitHookMessage('SessionStart', systemMessageText);
 }
 
 if (require.main === module) {
-  const { json } = readStdinPayload();
-  activate({ stdinJson: json });
+  readStdinPayload().then(({ json }) => {
+    activate({ stdinJson: json });
+    process.exit(0);
+  });
 }
 
 module.exports = { activate };

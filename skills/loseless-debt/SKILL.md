@@ -34,8 +34,10 @@ Or in Python/Shell/YAML:
 The repository includes a standalone zero-dependency CLI scanner:
 ```bash
 npm run debt
-# or directly:
-node scripts/debt-scanner.js [optional target directory]
+# include markdown prose examples as well:
+node scripts/debt-scanner.js --include-docs
+# or target a specific directory:
+node scripts/debt-scanner.js [optional target directory] [--include-docs]
 ```
 
 ## Scanner Workflow

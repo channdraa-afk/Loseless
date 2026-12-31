@@ -23,7 +23,7 @@ def load_env():
                     line = line.strip()
                     if line and not line.startswith("#") and "=" in line:
                         k, v = line.split("=", 1)
-                        os.environ[k.strip()] = v.strip()
+                        os.environ[k.strip()] = v.strip().strip('"').strip("'")
         except Exception:
             pass
 

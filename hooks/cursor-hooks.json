@@ -4,19 +4,19 @@
     "sessionStart": [
       {
         "command": "node \"LOSELESS_DIR/hooks/loseless-activate.js\"",
-        "timeout": 5
+        "timeout": 15
       }
     ],
     "beforeSubmitPrompt": [
       {
         "command": "node \"LOSELESS_DIR/hooks/loseless-mode-tracker.js\"",
-        "timeout": 5
+        "timeout": 15
       }
     ],
     "preToolUse": [
       {
         "command": "node \"LOSELESS_DIR/hooks/loseless-pretool.js\"",
-        "timeout": 5
+        "timeout": 15
       }
     ]
   }

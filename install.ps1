@@ -48,6 +48,9 @@ if ($LocalScriptDir -and (Test-Path (Join-Path $LocalScriptDir "bin\loseless.js"
         $ZipFile = Join-Path $env:TEMP "loseless-main.zip"
         $ExtractPath = Join-Path $env:TEMP "loseless-extract"
         Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipFile -UseBasicParsing
+        if (Test-Path $ExtractPath) {
+            Remove-Item -Path $ExtractPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
         Expand-Archive -Path $ZipFile -DestinationPath $ExtractPath -Force
         Get-ChildItem -Path "$ExtractPath\Loseless-main" -Force | Copy-Item -Destination $CoreDir -Recurse -Force
         Remove-Item -Path $ZipFile -Force -ErrorAction SilentlyContinue
@@ -78,7 +81,7 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTa
 if ($UserPath -notlike "*$InstallDir*") {
     $NewPath = if ($UserPath) { "$($UserPath.TrimEnd(';'));$InstallDir" } else { $InstallDir }
     [Environment]::SetEnvironmentVariable("Path", $NewPath, [EnvironmentVariableTarget]::User)
-    $env:Path = "$env:Path;$InstallDir"
+    $env:Path = if ($env:Path) { "$($env:Path.TrimEnd(';'));$InstallDir" } else { $InstallDir }
     Write-Host "   [OK] Added to User PATH    : $InstallDir" -ForegroundColor Green
 } else {
     Write-Host "   [OK] User PATH already configured" -ForegroundColor Gray

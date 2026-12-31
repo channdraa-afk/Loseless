@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
-const { calculateBlastRadius } = require('../scripts/blast-radius');
+const { calculateBlastRadius, detectKind } = require('../scripts/blast-radius');
 
 console.log('Running Loseless Blast-Radius Scanner Test Suite...');
 
@@ -93,6 +93,20 @@ console.log('Running Loseless Blast-Radius Scanner Test Suite...');
   assert.strictEqual(debtProc.status, 0, 'CLI debt subcommand must exit 0');
   assert.ok(debtProc.stdout.includes('LOSELESS TECHNICAL DEBT SCANNER'), 'CLI debt must emit full scanner report');
   console.log('  ✓ CLI entrypoint execution verified for blast and debt subcommands');
+}
+
+// Test 8: detectKind classifies $, @ symbols accurately with or without explicit escaped arg
+{
+  assert.strictEqual(detectKind('const $state = () => 0;', '$state'), 'definition');
+  assert.strictEqual(detectKind('const $state = () => 0;', '$state', '\\$state'), 'definition');
+  assert.strictEqual(detectKind("const s = require('$state');", '$state'), 'import');
+  assert.strictEqual(detectKind('import { @Directive } from "./x";', '@Directive'), 'import');
+  assert.strictEqual(detectKind("import foo from './x';", 'foo'), 'import');
+  assert.strictEqual(detectKind("import $state from './x';", '$state'), 'import');
+  assert.strictEqual(detectKind("import @Directive from './x';", '@Directive'), 'import');
+  assert.strictEqual(detectKind('use foo;', 'foo'), 'import');
+  assert.strictEqual(detectKind('use(@Directive);', '@Directive'), 'call-site');
+  console.log('  ✓ detectKind handles special symbols ($state, @Directive) cleanly');
 }
 
 console.log('All Blast-Radius Tests Passed Successfully.\n');

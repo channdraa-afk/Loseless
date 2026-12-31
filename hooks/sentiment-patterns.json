@@ -76,16 +76,16 @@
     "explicit_bypass": [
       "bypass-arise",
       "--skip-gate",
-      "--bypass-arise",
+      "--bypass-arise"
+    ],
+    "adaptive_urgency_bypass": [
       "skip gate",
       "disable gatekeeper",
       "off arise",
       "matikan arise",
       "matikan proteksi",
       "arise off",
-      "bypass arise"
-    ],
-    "adaptive_urgency_bypass": [
+      "bypass arise",
       "mode turbo",
       "turbo mode",
       "lagi ada deadline",

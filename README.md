@@ -110,9 +110,9 @@ Before modifying any source file in the repository, the agent adheres to an immu
 
 #### Friction-Aware Adaptive Gatekeeper & Zero-Token Sentiment Radar
 Teams want safety without bureaucratic friction on trivial edits or tight deadlines:
-- **`ariseMode: "adaptive"` (Default)**: In `loseless.config.json`, the engine enables a zero-token local sentiment interceptor (`hooks/sentiment-patterns.json`).
-- **Emergency Turbo Bypass**: If a developer expresses urgency or tight deadlines (*"lagi ada deadline"*, *"on a deadline"*, *"mode turbo"*, *"need it fast"*), the agent grants an immediate Phase 2 execution bypass at **0 LLM token cost** without prompting or waiting for `Arise`.
-- **Fast-Track Micro-Diffs**: Pure documentation, styling, or typo edits (< 3 lines non-code) automatically execute with inline diff preview.
+- **`ariseMode: "strict"` (Default) vs `"adaptive"` (Opt-in)**: In `loseless.config.json`, `"strict"` requires exact keyword matches or explicit `--bypass-arise` flags; switch to `"adaptive"` to enable the zero-token local sentiment interceptor (`hooks/sentiment-patterns.json`).
+- **Emergency Turbo Bypass**: In `"adaptive"` mode, if a developer expresses urgency or tight deadlines (*"lagi ada deadline"*, *"on a deadline"*, *"mode turbo"*, *"need it fast"*), the agent grants an immediate Phase 2 execution bypass at **0 LLM token cost** without prompting or waiting for `Arise`.
+- **Fast-Track Micro-Diffs**: Pure non-code documentation/asset edits (<= 5 lines in `.md`, `.txt`, `.svg`, `.png`, `.jpg`, `.jpeg`; never deletes or rule/config files) automatically execute with inline diff preview.
 - **Reconciliation Loop**: Once the task is cleanly finalized (*"makasih"*, *"done"*, *"sip"*), the agent automatically relocks state to Phase 1.
 
 #### Configurable Gate Keyword (`loseless.config.json`)

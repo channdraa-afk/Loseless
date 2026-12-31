@@ -25,9 +25,6 @@ let totalItems = 0;
 // Warm-up run
 walk(process.cwd());
 
-const memBefore = process.memoryUsage().heapUsed;
-const startTotal = Date.now();
-
 for (let i = 0; i < ITERATIONS; i++) {
   const t0 = process.hrtime.bigint();
   const items = walk(process.cwd());

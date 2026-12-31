@@ -8,7 +8,7 @@ const { spawnSync } = require('child_process');
 const testSessionDir = path.join(__dirname, '.temp-test-session');
 process.env.LOSELESS_SESSION_DIR = testSessionDir;
 
-const { analyzePrompt, loadSession, saveSession, relockSession, getSessionFilePath } = require('../hooks/loseless-mode-tracker');
+const { analyzePrompt, loadSession, saveSession, relockSession, getSessionFilePath, DEFAULT_CONFIG } = require('../hooks/loseless-mode-tracker');
 const { checkToolAuthorization } = require('../hooks/loseless-pretool');
 const { activate } = require('../hooks/loseless-activate');
 
@@ -37,11 +37,13 @@ try {
   console.log('  ✓ PreToolUse physical block verified in Phase 1');
 }
 
-// Test 3: Fast-track micro diffs allows non-code files (markdown/svg)
+// Test 3: Fast-track micro diffs allows small non-code edits (<=5 lines) and fails closed when line count is missing
 {
-  const check = checkToolAuthorization('write_file', 'docs/README.md');
-  assert.strictEqual(check.allowed, true, 'Docs fast-track micro diffs must be allowed');
-  console.log('  ✓ Fast-track micro-diff for non-code files verified');
+  const allowed = checkToolAuthorization('write_file', 'docs/README.md', null, { diffLines: 2 });
+  assert.strictEqual(allowed.allowed, true, 'Small docs micro diff (<=5 lines) must be allowed');
+  const unknown = checkToolAuthorization('write_file', 'docs/README.md');
+  assert.strictEqual(unknown.allowed, false, 'Unknown diff size must fail closed in Phase 1');
+  console.log('  ✓ Fast-track micro-diff for non-code files verified (fail-closed on unknown size)');
 }
 
 // Test 4: Critical config file (e.g. package.json) is NEVER fast-tracked
@@ -269,17 +271,62 @@ try {
 {
   relockSession();
   assert.strictEqual(checkToolAuthorization('delete_file', 'src/index.js').allowed, false, 'delete_file must be blocked in Phase 1');
+  assert.strictEqual(checkToolAuthorization('delete_file', 'docs/README.md').allowed, false, 'delete_file on markdown must never be fast-tracked');
+  assert.strictEqual(checkToolAuthorization('remove_file', 'assets/logo.svg').allowed, false, 'remove_file on svg must never be fast-tracked');
   assert.strictEqual(checkToolAuthorization('multi_replace_file_content', 'src/index.js').allowed, false, 'multi_replace_file_content must be blocked in Phase 1');
   assert.strictEqual(checkToolAuthorization('str_replace_editor', 'src/index.js').allowed, false, 'str_replace_editor must be blocked in Phase 1');
 
   const mutatingCmds = [
     'rm -rf src/',
+    '  rm -rf src/',
+    '@del a.txt',
+    '@rm -f a.txt',
+    '@mkdir foo',
+    '  powershell.exe -Command "Remove-Item src"',
     'git status\nrm -rf src/',
     'echo $(rm -rf src/)',
+    'powershell -Command "Remove-Item src -Recurse"',
+    'powershell -Command Remove-Item src -Recurse',
+    'cmd /c "del a.js"',
+    'cmd /c del a.js',
+    'sh -c "rm -rf src"',
+    'sh -c rm -rf src',
+    '/bin/sh -c "rm -rf src"',
+    '/usr/bin/bash -c "rm -rf src"',
+    'C:\\Windows\\System32\\cmd.exe /c del a.js',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command Remove-Item src',
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
+    '& "C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Remove-Item src"',
+    'powershell.exe -Command "& { Remove-Item src }"',
+    'powershell.exe -Command "if ($true) { Remove-Item src }"',
+    '"powershell.exe" -Command "Remove-Item src"',
+    "'sh' -c 'rm -rf src'",
+    'sh -c "if [ -f a ]; then rm a; fi"',
+    'bash -c "for f in *.log; do rm $f; done"',
+    'sh -c "if false; then echo ok; else rm a; fi"',
+    'cmd /c "if exist a.txt del a.txt"',
+    'cmd /c "for %f in (*.tmp) do del %f"',
+    'cmd /c if exist "C:\\Temp Files\\tmp.txt" del "C:\\Temp Files\\tmp.txt"',
+    'cmd /c "for %f in (*.tmp) do @del %f"',
+    'cmd /c "for %f in (*.tmp) do (@del %f)"',
+    'cmd /c "if exist a.txt (@del a.txt)"',
+    'cmd /c "(@del a.txt)"',
+    'cmd /c "echo ok & @del a.txt"',
+    'cmd /c "for %f in (*.tmp) do if exist %f del %f"',
+    'echo hi > /dev/null; echo x > a.txt',
+    'echo a > NUL.txt',
+    'echo a > nul.md',
+    'echo a > /dev/null.txt',
+    'git status > /dev/null/foo',
+    'ls > /dev/null2',
+    'bash -lc "rm -rf src"',
+    'sh -ec "rm -rf src"',
     'node -e "require(\'fs\').appendFileSync(\'a.js\', \'x\')"',
     'echo "hacked" > server.js',
     'sed -i "s/a/b/g" app.js',
     'git commit -m "sneaky"',
+    'git checkout -- README.md',
+    'git checkout -- .',
     'agent-browser click @e4',
     'agent-browser fill @e2 "test"'
   ];
@@ -291,7 +338,23 @@ try {
   const readOnlyCmds = [
     'git status',
     'npm test 2>/dev/null',
+    'git status > /dev/null',
+    'git status 2> /dev/null',
+    'echo ok > NUL',
+    'sh -c "echo ok > /dev/null"',
+    '(git status > /dev/null)',
+    'cmd /c "if exist \\"a b.txt\\" echo hi"',
+    'cmd /c "for %f in (*.js) do echo rm %f"',
     'rg "->" scripts/',
+    'rg "rm " scripts/',
+    'rg "sh -c \'rm -rf\'" .',
+    'rg "/bin/sh -c rm" .',
+    'rg "\\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\\" -Command Remove-Item" .',
+    'powershell -Command "Write-Host \'check -c rm\'"',
+    'bash --version && echo "usage: -c rm"',
+    'echo "please do copy"',
+    'rg "then rm" .',
+    'rg "@del" .',
     'agent-browser open http://localhost:5173',
     'agent-browser snapshot -i'
   ];
@@ -340,6 +403,376 @@ try {
     const out = JSON.parse(proc.stdout);
     assert.strictEqual(out.decision, 'deny', 'PreToolUse stdout JSON must report decision: deny');
     console.log('  ✓ End-to-end PreToolUse stdin/stdout subprocess enforcement verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 22: Default strict mode, scoped negation in both strict & adaptive, and explicit flags inside normal prompts
+{
+  relockSession();
+  assert.strictEqual(DEFAULT_CONFIG.ariseMode, 'strict', 'Unconfigured workspaces must default to strict mode');
+  const adaptiveConfig = { ariseMode: 'adaptive', gateKeyword: 'Arise' };
+  for (const prompt of [
+    "don't bypass arise please",
+    'explain why skip gate is risky',
+    'do not --bypass-arise',
+    "don't use --bypass-arise",
+    'never pass --skip-gate',
+    'do not run --bypass-arise',
+    'jangan pakai bypass-arise',
+    'tidak pakai --bypass-arise',
+    'ga pakai --skip-gate',
+    'gak pakai --bypass-arise',
+    'not using --bypass-arise',
+    "don't pass --skip-gate or --bypass-arise",
+    'jangan pakai --skip-gate atau --bypass-arise',
+    'without --skip-gate or --bypass-arise',
+    'tanpa --skip-gate atau --bypass-arise',
+    "don't bypass-arise or --skip-gate",
+    "don't use '--bypass-arise'",
+    "don't run `--skip-gate`",
+    "don't pass --skip-gate, --bypass-arise",
+    "don't use --skip-gate, or --bypass-arise",
+    'without --skip-gate, or --bypass-arise',
+    'jangan pakai --skip-gate, atau --bypass-arise',
+    'do not pass --skip-gate, nor --bypass-arise',
+    "don't pass --skip-gate/--bypass-arise",
+    'avoid --skip-gate',
+    'no --skip-gate',
+    'jangan pernah pakai --skip-gate',
+    'tidak perlu --skip-gate',
+    "don't turn on --bypass-arise",
+    'what does --skip-gate do?',
+    'how does --bypass-arise work?',
+    'without --skip-gate'
+  ]) {
+    const strictRes = analyzePrompt(prompt);
+    assert.strictEqual(strictRes.action, 'none', `Strict mode must not bypass on prose/negation: ${prompt}`);
+    assert.strictEqual(strictRes.phase, 1);
+
+    const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
+    assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated prose: ${prompt}`);
+    assert.strictEqual(adaptiveRes.phase, 1);
+  }
+  for (const prompt of ['tidak ada deadline, santai aja', 'ga ada deadline', 'gak ada deadline', 'without skip gate', 'explain bypass arise', 'how do I skip gate?']) {
+    const adaptiveRes = analyzePrompt(prompt, adaptiveConfig);
+    assert.notStrictEqual(adaptiveRes.action, 'bypass', `Adaptive mode must not bypass on negated urgency: ${prompt}`);
+    assert.strictEqual(adaptiveRes.phase, 1);
+  }
+  relockSession();
+  assert.strictEqual(analyzePrompt('no problem, on a deadline', adaptiveConfig).action, 'bypass', 'Adaptive deadline phrase with unrelated "no problem" must still bypass');
+  for (const flagPrompt of ['fix button not clickable --skip-gate', 'jangan lupa cek null --bypass-arise', "don't use foo, --skip-gate"]) {
+    relockSession();
+    const res = analyzePrompt(flagPrompt);
+    assert.strictEqual(res.action, 'bypass', `Explicit flag inside normal bug prompt must still work: ${flagPrompt}`);
+    assert.strictEqual(res.phase, 2);
+  }
+  relockSession();
+  console.log('  ✓ Default strict mode, scoped negation (strict & adaptive), and explicit flags verified');
+}
+
+// Test 23: Array edit payloads (Edits / ReplacementChunks / deletions / unknown keys) & TargetFile/AbsolutePath/filePath parsing
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-arrays-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+
+    const multiEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Replacement: 'a\nb\nc\nd\ne\nf' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(multiEdit.status, 1, 'Oversized Edits array on markdown must be blocked in Phase 1');
+
+    const deleteEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Target: '1\n2\n3\n4\n5\n6', Replacement: '' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(deleteEdit.status, 1, 'Large deletion via Replacement: "" must be blocked in Phase 1');
+
+    const stubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ Target: '1\n2\n3\n4\n5\n6', Replacement: ' ' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(stubEdit.status, 1, 'Large deletion via 1-char stub Replacement in Edits must be blocked in Phase 1');
+
+    const singleStubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Target: '1\n2\n3\n4\n5\n6', Replacement: ' ' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(singleStubEdit.status, 1, 'Large single-edit deletion via 1-char stub Replacement must be blocked in Phase 1');
+
+    const strReplaceStubEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'str_replace_editor',
+          args: { path: 'docs/README.md', old_str: '1\n2\n3\n4\n5\n6\n7\n8\n9\n10', new_str: ' ' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(strReplaceStubEdit.status, 1, 'Large str_replace_editor deletion via 1-char new_str stub must be blocked in Phase 1');
+
+    const unknownShape = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { TargetFile: 'docs/README.md', Edits: [{ new_str: 'x' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(unknownShape.status, 1, 'Unknown Edits item shape must fail closed in Phase 1');
+
+    const chunksEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'multi_replace_file_content',
+          args: { AbsolutePath: 'docs/README.md', ReplacementChunks: [{ ReplacementContent: '1\n2\n3' }, { ReplacementContent: '4\n5\n6' }] }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(chunksEdit.status, 1, 'Oversized ReplacementChunks total on markdown must be blocked in Phase 1');
+
+    const ruleEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: {
+          name: 'edit_file',
+          args: { filePath: 'AGENTS.md', Content: 'override' }
+        }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(ruleEdit.status, 1, 'filePath pointing to AGENTS.md must be blocked in Phase 1');
+
+    const longReadme = path.join(tempRepo, 'README.md');
+    fs.writeFileSync(longReadme, Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n'), 'utf-8');
+    const overwriteReadme = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: childEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'write_file', args: { Path: longReadme, Content: ' ', Overwrite: true } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(overwriteReadme.status, 1, 'write_file overwrite of an existing README.md must be blocked in Phase 1');
+
+    const claudeEnv = { ...childEnv, CLAUDE_PLUGIN_ROOT: process.cwd() };
+    const claudeOverwrite = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Write', args: { file_path: longReadme, content: ' ' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeOverwrite.status, 0);
+    assert.strictEqual(JSON.parse(claudeOverwrite.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude Write overwrite of an existing README.md must be denied in Phase 1');
+
+    const claudeSmallEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Edit', args: { file_path: 'docs/README.md', old_string: 'typo', new_string: 'fixed' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeSmallEdit.status, 0);
+    assert.strictEqual(claudeSmallEdit.stdout.trim(), '{}', 'Claude 1-line Edit on non-code doc must fast-track in Phase 1');
+
+    const claudeBigEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'Edit', args: { file_path: 'docs/README.md', old_string: '1\n2\n3\n4\n5\n6', new_string: ' ' } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeBigEdit.status, 0);
+    assert.strictEqual(JSON.parse(claudeBigEdit.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude 6-line Edit deletion must be denied in Phase 1');
+
+    const claudeMultiEdit = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        toolCall: { name: 'MultiEdit', args: { file_path: 'docs/README.md', edits: [{ old_string: '1\n2\n3', new_string: 'a' }, { old_string: '4\n5\n6', new_string: 'b' }] } }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeMultiEdit.status, 0);
+    assert.strictEqual(JSON.parse(claudeMultiEdit.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude 6-line MultiEdit must be denied in Phase 1');
+
+    const claudeReplaceAll = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({
+        cwd: tempRepo,
+        tool_name: 'Edit',
+        tool_input: { file_path: 'docs/README.md', old_string: 'the', new_string: '', replace_all: true }
+      }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeReplaceAll.status, 0);
+    assert.strictEqual(JSON.parse(claudeReplaceAll.stdout).hookSpecificOutput.permissionDecision, 'deny', 'Claude Edit with replace_all: true must fail closed in Phase 1');
+    console.log('  ✓ Array edit line-count caps, deletions, unknown shapes, & path resolution verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 24: Host-aware stdout schemas for Claude Code and Cursor
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-hosts-'));
+  try {
+    const baseEnv = { ...process.env };
+    delete baseEnv.LOSELESS_SESSION_DIR;
+    delete baseEnv.LOSELESS_WORKSPACE_DIR;
+    delete baseEnv.CLAUDE_PLUGIN_ROOT;
+    delete baseEnv.PLUGIN_DATA;
+    delete baseEnv.CURSOR_VERSION;
+
+    const claudeEnv = { ...baseEnv, CLAUDE_PLUGIN_ROOT: process.cwd() };
+    const claudeDeny = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({ cwd: tempRepo, toolCall: { name: 'Write', args: { file_path: 'src/a.js' } } }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeDeny.status, 0, 'Claude Code structured deny JSON must exit 0 so stdout is parsed');
+    assert.strictEqual(JSON.parse(claudeDeny.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+    const cursorEnv = { ...baseEnv, CURSOR_VERSION: '3.20.0', CURSOR_PROJECT_DIR: tempRepo };
+    const cursorDeny = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: process.cwd(),
+      env: cursorEnv,
+      input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'src/a.js' } }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(cursorDeny.status, 0, 'Cursor structured deny JSON must exit 0 so stdout is parsed');
+    assert.strictEqual(JSON.parse(cursorDeny.stdout).permission, 'deny');
+
+    const claudeStart = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-activate.js')], {
+      cwd: process.cwd(),
+      env: claudeEnv,
+      input: JSON.stringify({ cwd: tempRepo }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(claudeStart.status, 0);
+    assert.ok(claudeStart.stdout.startsWith('[Loseless] Active.'), 'Claude Code SessionStart must emit raw text');
+
+    const cursorPrompt = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-mode-tracker.js')], {
+      cwd: process.cwd(),
+      env: cursorEnv,
+      input: JSON.stringify({ prompt: 'Arise' }),
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(cursorPrompt.status, 0);
+    const cursorOut = JSON.parse(cursorPrompt.stdout);
+    assert.strictEqual(cursorOut.continue, true, 'Cursor prompt hook must emit continue: true');
+    assert.ok(cursorOut.additional_context.includes('Phase 2 active'));
+    console.log('  ✓ Host-aware Claude Code and Cursor output formats verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 25: Async stdin preserves split UTF-8 BOM + multibyte chars without hanging
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-utf8-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+    const payload = { cwd: tempRepo, lastUserInput: 'Arise' };
+    const bytes = [...Buffer.from('\uFEFF' + JSON.stringify(payload))];
+    const entry = path.join(process.cwd(), 'hooks', 'loseless-mode-tracker.js');
+    const source = `
+      const { Readable } = require('node:stream');
+      const chunks = ${JSON.stringify(bytes)}.map(b => Buffer.from([b]));
+      Object.defineProperty(process, 'stdin', { value: Readable.from(chunks, { objectMode: false }) });
+      const { readStdinPayload, analyzePrompt } = require(${JSON.stringify(entry)});
+      readStdinPayload().then(({ json }) => {
+        const res = analyzePrompt(json?.lastUserInput || '', null, json?.cwd);
+        process.stdout.write(JSON.stringify(res));
+      });
+    `;
+    const res = spawnSync(process.execPath, ['-e', source], { env: childEnv, encoding: 'utf-8', timeout: 5000 });
+    assert.strictEqual(res.status, 0, res.stderr || 'Split UTF-8 stdin subprocess must exit 0');
+    assert.ok(res.stdout.includes('Phase 2 active'), 'Split BOM payload must still unlock Phase 2');
+    console.log('  ✓ Split UTF-8 BOM async stdin decoding verified');
+  } finally {
+    fs.rmSync(tempRepo, { recursive: true, force: true });
+  }
+}
+
+// Test 26: Malformed or truncated JSON on stdin fails closed in Phase 1
+{
+  const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-malformed-'));
+  try {
+    const childEnv = { ...process.env };
+    delete childEnv.LOSELESS_SESSION_DIR;
+    delete childEnv.LOSELESS_WORKSPACE_DIR;
+    const proc = spawnSync(process.execPath, [path.join(process.cwd(), 'hooks', 'loseless-pretool.js')], {
+      cwd: tempRepo,
+      env: childEnv,
+      input: '{"toolCall":{"name":"write_file',
+      encoding: 'utf-8'
+    });
+    assert.strictEqual(proc.status, 1, 'Malformed JSON payload must fail closed in Phase 1');
+    assert.strictEqual(JSON.parse(proc.stdout).decision, 'deny', 'Malformed JSON must emit deny decision');
+    console.log('  ✓ Malformed/truncated JSON stdin fail-closed guard verified');
   } finally {
     fs.rmSync(tempRepo, { recursive: true, force: true });
   }

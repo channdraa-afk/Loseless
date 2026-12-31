@@ -58,15 +58,21 @@ const EXT_TO_LANG = {
   '.sh': 'shell', '.bash': 'shell'
 };
 
-function detectKind(line, symbol) {
+function escapeRegExp(str) {
+  return str.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+function detectKind(line, rawSymbol, escapedSymbol = escapeRegExp(rawSymbol)) {
   const trimmed = line.trim();
-  // Definition patterns across JS/TS, Python, Go, Rust, Java, PHP
-  const defPattern = new RegExp(`(^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${symbol}\\b`);
+  const lookLeft = '(?<![a-zA-Z0-9_])';
+  const lookRight = '(?![a-zA-Z0-9_])';
+  // Definition patterns across JS/TS, Python, Go, Rust, Java, PHP (safe for $, @ prefixes)
+  const defPattern = new RegExp(`(?:^|\\b)(def|class|function|const|let|var|func|fn|struct|interface|type|enum)\\s+${escapedSymbol}${lookRight}`);
   if (defPattern.test(trimmed)) return 'definition';
 
   // Import patterns
-  const importPattern = new RegExp(`(^|\\b)(import|from|require|use|include)\\s+.*\\b${symbol}\\b`);
-  if (importPattern.test(trimmed) || trimmed.includes(`require('${symbol}')`) || trimmed.includes(`require("${symbol}")`)) {
+  const importPattern = new RegExp(`(?:^|\\b)(import|from|require|use|include)\\s+.*${lookLeft}${escapedSymbol}${lookRight}`);
+  if (importPattern.test(trimmed) || trimmed.includes(`require('${rawSymbol}')`) || trimmed.includes(`require("${rawSymbol}")`)) {
     return 'import';
   }
 
@@ -115,7 +121,7 @@ function calculateBlastRadius(targetSymbol, baseDir = process.cwd()) {
   const kindCounts = new Map([['definition', 0], ['import', 0], ['call-site', 0]]);
 
   // Universal word-boundary lookaround supporting standard words and special prefixes ($, @, #)
-  const escaped = targetSymbol.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const escaped = escapeRegExp(targetSymbol);
   const regex = new RegExp(`(?<![a-zA-Z0-9_])${escaped}(?![a-zA-Z0-9_])`, 'g');
 
   for (const file of files) {
@@ -137,7 +143,7 @@ function calculateBlastRadius(targetSymbol, baseDir = process.cwd()) {
         const relPath = path.relative(baseDir, file).replace(/\\/g, '/');
         const parts = relPath.split('/');
         const topModule = parts.length > 1 ? parts[0] : 'root';
-        const kind = detectKind(line, escaped);
+        const kind = detectKind(line, targetSymbol, escaped);
 
         references.push({
           file: relPath,
@@ -238,4 +244,4 @@ if (require.main === module) {
   run();
 }
 
-module.exports = { calculateBlastRadius, walk, printReport, run };
+module.exports = { calculateBlastRadius, detectKind, walk, printReport, run };

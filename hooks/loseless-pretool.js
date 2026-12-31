@@ -8,7 +8,25 @@
 
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, loadSession, readStdinPayload, resolveWorkspaceDir } = require('./loseless-mode-tracker');
+const {
+  loadConfig,
+  loadSession,
+  readStdinPayload,
+  resolveWorkspaceDir,
+  emitPreToolDecision
+} = require('./loseless-mode-tracker');
+
+const DELETE_TOOLS = new Set([
+  'delete_file',
+  'remove_file'
+]);
+
+const FULL_WRITE_TOOLS = new Set([
+  'write_file',
+  'write_to_file',
+  'create_file',
+  'Write'
+]);
 
 const BLOCKED_TOOLS = new Set([
   'write_file',
@@ -75,8 +93,7 @@ function isMutatingShellCommand(commandLine) {
   if (!commandLine || typeof commandLine !== 'string') return false;
   // Strip benign null/fd redirections (e.g. 2>/dev/null, >/dev/null, 2>&1) before checking file writes
   const cleaned = commandLine
-    .replace(/\b[0-9]*>\s*\/dev\/null\b/gi, '')
-    .replace(/\b[0-9]*>\s*NUL\b/gi, '')
+    .replace(/(?:^|[\s;|&])[0-9]*>\s*(?:\/dev\/null|NUL)(?=$|[\s;|&)'"])/gi, '')
     .replace(/\b[0-9]*>&[0-9]+\b/g, '');
 
   // Web Arise Protocol: block state-mutating browser automation commands in Phase 1
@@ -84,8 +101,12 @@ function isMutatingShellCommand(commandLine) {
     return true;
   }
 
-  // File/directory/system mutation verbs at command, newline, or subshell boundaries
-  if (/(?:^|[;&|(\r\n`]\s*)(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)\b/i.test(cleaned)) {
+  // File/directory/system mutation verbs at command, newline, subshell, or wrapped shell boundaries (including full paths & combined flags like -lc)
+  const MUTATION_VERBS = '(?:rm|rmdir|del|erase|rd|mv|move|cp|copy|mkdir|md|touch|chmod|chown|unlink|truncate|dd|tee|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item)';
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`])\\s*(?:(?:then|do|else)\\s+)?@?${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
+    return true;
+  }
+  if (new RegExp(`(?:^|[;&|({\\r\\n\`])\\s*(?:(?:"(?:[^"\\r\\n]*[\\\\/])?|'(?:[^'\\r\\n]*[\\\\/])?)|[^\\s;&|({\\r\\n\`]*[\\\\/])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?\\b["']?[^;&|\\r\\n"']*?(?:-[a-z]*c|-Command|\\/c)\\s+["']?\\s*(?:for\\b[^;&|\\r\\n]*?\\bdo\\s+)?(?:if\\s+(?:not\\s+)?(?:exist|defined)\\s+(?:\\\\?"[^"\\r\\n]*\\\\?"|\\S+)\\s+)?@?${MUTATION_VERBS}\\b`, 'i').test(cleaned)) {
     return true;
   }
 
@@ -93,7 +114,7 @@ function isMutatingShellCommand(commandLine) {
   if (/\bsed\s+-i\b|\bnpm\s+(?:install|i|uninstall|rm|update|publish)\b|\bpip\s+install\b/i.test(cleaned)) {
     return true;
   }
-  if (/\bgit\s+(?:commit|push|reset|rebase|merge|cherry-pick|clean|rm|mv|checkout\s+--|restore|apply|am|branch\s+-[dD]|tag\s+-d)\b/i.test(cleaned)) {
+  if (/\bgit\s+(?:(?:commit|push|reset|rebase|merge|cherry-pick|clean|rm|mv|restore|apply|am|branch\s+-[dD]|tag\s+-d)\b|checkout\s+--(?=$|\s))/i.test(cleaned)) {
     return true;
   }
 
@@ -110,6 +131,38 @@ function isMutatingShellCommand(commandLine) {
   return false;
 }
 
+function lineCount(value) {
+  return typeof value === 'string' && value.length > 0 ? value.split(/\r?\n/).length : 0;
+}
+
+function countArrayLines(items, replaceKey, targetKey) {
+  let total = 0;
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || item.replace_all === true || typeof item[replaceKey] !== 'string') return null;
+    const span = Math.max(lineCount(item[replaceKey]), lineCount(item[targetKey]));
+    if (span === 0) return null;
+    total += span;
+  }
+  return total;
+}
+
+function countPayloadLines(args) {
+  if (args.replace_all === true) return null;
+  if (Array.isArray(args.Edits) && args.Edits.length > 0) {
+    return countArrayLines(args.Edits, 'Replacement', 'Target');
+  }
+  if (Array.isArray(args.edits) && args.edits.length > 0) {
+    return countArrayLines(args.edits, 'new_string', 'old_string');
+  }
+  if (Array.isArray(args.ReplacementChunks) && args.ReplacementChunks.length > 0) {
+    return countArrayLines(args.ReplacementChunks, 'ReplacementContent', 'TargetContent');
+  }
+  const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || args.new_string || '';
+  const targetPayload = args.Target || args.TargetContent || args.old_str || args.old_string || '';
+  const span = Math.max(lineCount(contentPayload), lineCount(targetPayload));
+  return span > 0 ? span : null;
+}
+
 function checkToolAuthorization(toolName, targetFile, workspaceDir = null, options = {}) {
   const resolvedWorkspace = resolveWorkspaceDir(null, workspaceDir);
   const config = loadConfig(resolvedWorkspace);
@@ -120,6 +173,7 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
   }
 
   const isWriteTool = BLOCKED_TOOLS.has(toolName);
+  const isDeleteTool = DELETE_TOOLS.has(toolName);
   const isShellTool = SHELL_TOOLS.has(toolName);
 
   // Check shell/browser mutations first
@@ -135,14 +189,16 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
     return { allowed: true };
   }
 
-  // Fast-track micro diffs for non-code docs/assets (strictly excluding critical configs/agent rules and oversized edits)
-  if (config.fastTrackMicroDiffs && isWriteTool && targetFile) {
+  // Fast-track micro diffs for non-code docs/assets (never deletes, never critical configs/rules, fails closed if line count unknown)
+  if (config.fastTrackMicroDiffs && isWriteTool && !isDeleteTool && targetFile) {
     const normalizedPath = path.resolve(resolvedWorkspace, targetFile);
     const baseName = path.basename(normalizedPath).toLowerCase();
     const ext = path.extname(normalizedPath).toLowerCase();
-    const withinLineLimit = typeof options.diffLines !== 'number' || options.diffLines <= MAX_MICRO_DIFF_LINES;
+    const withinLineLimit = typeof options.diffLines === 'number' && options.diffLines <= MAX_MICRO_DIFF_LINES;
 
-    if (!CRITICAL_CONFIG_FILES.has(baseName) && SAFE_MICRO_EXTENSIONS.has(ext) && withinLineLimit) {
+    const isFullOverwrite = FULL_WRITE_TOOLS.has(toolName) && fs.existsSync(normalizedPath);
+
+    if (!CRITICAL_CONFIG_FILES.has(baseName) && SAFE_MICRO_EXTENSIONS.has(ext) && withinLineLimit && !isFullOverwrite) {
       return { allowed: true, reason: 'fast_track_micro_diff' };
     }
   }
@@ -158,53 +214,49 @@ function checkToolAuthorization(toolName, targetFile, workspaceDir = null, optio
   return { allowed: true };
 }
 
-function readToolContext() {
+async function readToolContext() {
   let toolName = process.argv[2] || process.env.TOOL_NAME || '';
   let targetFile = process.argv[3] || process.env.TARGET_FILE || '';
   let workspaceDir = null;
   let commandLine = process.argv[4] || '';
   let diffLines = null;
+  let malformedPayload = false;
 
-  const { raw, json } = toolName ? { raw: '', json: null } : readStdinPayload();
+  const { raw, json } = toolName ? { raw: '', json: null } : await readStdinPayload();
   if (json) {
     // Antigravity standard toolCall structure vs generic
     toolName = json.toolCall?.name || json.tool || json.tool_name || json.name || '';
     const args = json.toolCall?.args || json.tool_input || json.parameters || {};
     targetFile = args.Path || args.path || args.TargetFile || args.AbsolutePath || args.filePath || args.file_path || args.target || json.path || '';
     commandLine = args.CommandLine || args.command || args.cmd || '';
-    const contentPayload = args.Replacement || args.ReplacementContent || args.Content || args.CodeContent || args.content || args.new_str || '';
-    if (typeof contentPayload === 'string' && contentPayload.length > 0) {
-      diffLines = contentPayload.split(/\r?\n/).length;
-    }
+    diffLines = countPayloadLines(args);
     workspaceDir = resolveWorkspaceDir(json, null);
   } else if (!toolName && raw) {
-    toolName = raw.trim();
+    const trimmedRaw = raw.replace(/^\uFEFF/, '').trim();
+    if (trimmedRaw.startsWith('{')) {
+      malformedPayload = true;
+    } else {
+      toolName = trimmedRaw;
+    }
   }
 
-  return { toolName, targetFile, workspaceDir, options: { commandLine, diffLines } };
+  return { toolName, targetFile, workspaceDir, options: { commandLine, diffLines, malformedPayload } };
 }
 
-function run() {
-  const { toolName, targetFile, workspaceDir, options } = readToolContext();
-
-  const check = checkToolAuthorization(toolName, targetFile, workspaceDir, options);
-  if (!check.allowed) {
-    if (!process.stdout.isTTY) {
-      process.stdout.write(JSON.stringify({
-        decision: 'deny',
-        reason: check.error
-      }));
+async function run() {
+  const { toolName, targetFile, workspaceDir, options } = await readToolContext();
+  if (options.malformedPayload) {
+    const resolvedWorkspace = resolveWorkspaceDir(null, workspaceDir);
+    const config = loadConfig(resolvedWorkspace);
+    const session = loadSession(resolvedWorkspace);
+    if (config.ariseMode !== 'off' && !session.bypassed && session.phase === 1) {
+      const keyword = config.gateKeyword || 'Arise';
+      emitPreToolDecision(false, `[BLOCKED BY LOSELESS GATEKEEPER] Malformed or truncated hook payload in Phase 1. Explicit authorization token '${keyword}' required.`);
+      return;
     }
-    console.error(check.error);
-    process.exit(1);
   }
-
-  if (!process.stdout.isTTY) {
-    process.stdout.write(JSON.stringify({
-      decision: 'allow'
-    }));
-  }
-  process.exit(0);
+  const check = checkToolAuthorization(toolName, targetFile, workspaceDir, options);
+  emitPreToolDecision(check.allowed, check.error);
 }
 
 if (require.main === module) {
@@ -214,7 +266,9 @@ if (require.main === module) {
 module.exports = {
   checkToolAuthorization,
   readToolContext,
+  countPayloadLines,
   isMutatingShellCommand,
+  DELETE_TOOLS,
   BLOCKED_TOOLS,
   SHELL_TOOLS,
   CRITICAL_CONFIG_FILES,

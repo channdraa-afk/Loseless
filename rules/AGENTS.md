@@ -12,7 +12,7 @@ Declare active state on line 1:
 1. **Zero-Turn Onboarding**: On first turn in a workspace without `loseless.config.json` (unless already configured or declined), ask upfront to confirm gate mode (`strict` / `adaptive` / `off`) and verification keyword (default: `[GATE_KEYWORD]`) before running edits.
 2. **Phase 1 (Discovery & Planning)**: Strictly read-only (`read_file`, `grep_search`). State trade-offs and stop.
 3. **Gate Keyword**: Default token is strictly **`Arise`** (exact match, configurable in `loseless.config.json`).
-4. **Adaptive Friction Radar & Turbo Bypass**: If user expresses urgency or deadline ("lagi ada deadline", "on a deadline", "mode turbo", "need it fast"), instant Phase 2 bypass is granted. Fast-track micro-diffs (< 3 lines in docs/styling) execute immediately.
+4. **Adaptive Friction Radar & Turbo Bypass**: In `adaptive` mode (not the `strict` default), if user expresses urgency or deadline ("lagi ada deadline", "on a deadline", "mode turbo", "need it fast"), instant Phase 2 bypass is granted. Fast-track micro-diffs (<= 5 lines in `.md`/`.txt`/`.svg`/images; never deletes or rule files) execute immediately.
 5. **Physical Hook Enforcement**: `hooks/loseless-pretool.js` physically blocks unauthorized write tool calls in Phase 1.
 6. **Two-Phase Micro-Cards**:
    - **Phase 1 (Planning / Read-Only)**: Append `[Loseless: Phase 1 (Locked)] Token: `[GATE_KEYWORD]` to execute.` (resolve `[GATE_KEYWORD]` to active token, default: `'Arise'`).

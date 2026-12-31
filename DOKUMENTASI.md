@@ -34,12 +34,29 @@ git push origin main
 ```text
 c:\My Project\Loseless\
 ├── .gitignore
-├── package.json
-├── plugin.json               # Manifest resmi Antigravity & Claude Code Hooks
-├── gemini-extension.json     # Manifest integrasi resmi Gemini
+├── package.json              # Manifest zero-dependency core
+├── plugin.json               # Manifest resmi Antigravity
+├── gemini-extension.json     # Manifest integrasi resmi Gemini CLI
+├── hooks.json                # Root native lifecycle hooks (Antigravity)
 ├── loseless.config.json      # Konfigurasi runtime (ariseMode, gateKeyword)
-├── README.md                 # Dokumentasi publik open-source
+├── go.mod                    # Go Native Core module definition
+├── install.ps1               # 1-click installer Windows PowerShell
+├── install.sh                # 1-click installer POSIX (Linux/macOS)
+├── README.md                 # Dokumentasi publik open-source (8-Block)
 ├── DOKUMENTASI.md            # Sub-Kitab SSOT Proyek (ADR-Lite)
+├── .github\workflows\build.yml # Matrix CI Node, Python & Go multi-OS
+├── bin\
+│   └── loseless.js           # Universal CLI entrypoint (npx loseless)
+├── cmd\loseless\
+│   └── main.go               # Go Native Core CLI entrypoint
+├── internal\blast\
+│   └── blast.go              # Concurrent Goroutine symbol scanner
+├── benchmarks\
+│   ├── eval_runner.py        # Benchmark harness + --live gemini-2.5-flash
+│   ├── metrics.py            # Statistical aggregation metrics
+│   └── tasks.py              # 6 calibrated reference scenarios
+├── types\
+│   └── index.d.ts            # TypeScript configuration & result contracts
 ├── commands\
 │   ├── loseless.toml         # Antigravity slash command /loseless
 │   ├── loseless-gate.toml    # Antigravity slash command /loseless-gate
