@@ -93,41 +93,46 @@ console.log('Running Loseless Manifest Integrity Test Suite...');
   const dummyConfig = { ariseMode: 'adaptive', gateKeyword: 'Arise' };
   assert.deepStrictEqual(defineConfig(dummyConfig), dummyConfig, 'defineConfig must return config object');
 
-  // Verify Go Native Core, GitHub Actions CI matrix, rule-copy parity, and hook manifest parity
+  // Verify Go Native Core, GitHub Actions CI matrix, parity sync guard, and Cursor hooks installer
   assert.ok(fs.existsSync(path.join(process.cwd(), 'go.mod')), 'go.mod must exist');
-  const goMain = fs.readFileSync(path.join(process.cwd(), 'cmd', 'loseless', 'main.go'), 'utf-8');
-  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8'));
-  assert.ok(goMain.includes(`const version = "${pkg.version}"`), 'cmd/loseless/main.go version must match package.json');
   assert.ok(fs.existsSync(path.join(process.cwd(), 'internal', 'blast', 'blast.go')), 'internal/blast/blast.go must exist');
   assert.ok(fs.existsSync(path.join(process.cwd(), '.github', 'workflows', 'build.yml')), '.github/workflows/build.yml must exist');
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'scripts', 'check-sync.js')), 'scripts/check-sync.js must exist');
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'scripts', 'cursor-hooks.js')), 'scripts/cursor-hooks.js must exist');
 
-  // Rule-copy parity check (AGENTS.md === rules/AGENTS.md)
-  const rootAgents = fs.readFileSync(path.join(process.cwd(), 'AGENTS.md'), 'utf-8').replace(/\r\n/g, '\n').trim();
-  const bundledAgents = fs.readFileSync(path.join(process.cwd(), 'rules', 'AGENTS.md'), 'utf-8').replace(/\r\n/g, '\n').trim();
-  assert.strictEqual(rootAgents, bundledAgents, 'AGENTS.md and rules/AGENTS.md must stay byte-identical');
+  const { runSyncChecks } = require('../scripts/check-sync');
+  const syncResult = runSyncChecks(process.cwd());
+  assert.strictEqual(syncResult.ok, true, `Parity sync failed:\n${syncResult.errors.join('\n')}`);
 
-  // Hook manifest matcher & timeout parity (hooks.json vs claude-codex-hooks.json vs cursor-hooks.json)
-  const agyHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks.json'), 'utf-8'));
-  const ccHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks', 'claude-codex-hooks.json'), 'utf-8'));
-  const cursorHooks = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'hooks', 'cursor-hooks.json'), 'utf-8'));
-  assert.strictEqual(
-    agyHooks['loseless-gate'].PreToolUse[0].matcher,
-    ccHooks.hooks.PreToolUse[0].matcher,
-    'PreToolUse matcher must match across hooks.json and claude-codex-hooks.json'
-  );
-  const allTimeouts = [
-    agyHooks['loseless-session'].SessionStart[0].timeout,
-    agyHooks['loseless-tracker'].PreInvocation[0].timeout,
-    agyHooks['loseless-gate'].PreToolUse[0].hooks[0].timeout,
-    ccHooks.hooks.SessionStart[0].hooks[0].timeout,
-    ccHooks.hooks.UserPromptSubmit[0].hooks[0].timeout,
-    ccHooks.hooks.PreToolUse[0].hooks[0].timeout,
-    cursorHooks.hooks.sessionStart[0].timeout,
-    cursorHooks.hooks.beforeSubmitPrompt[0].timeout,
-    cursorHooks.hooks.preToolUse[0].timeout
-  ];
-  assert.ok(allTimeouts.every((t) => t >= 15), 'All hook timeouts must be >= 15s for Windows cold node start');
-  console.log('  ✓ TypeScript declarations, CLI binary, installers, Go/rule/hook parity verified');
+  // Verify Cursor hooks installer merges idempotently, preserves unrelated hooks, and uninstalls cleanly
+  const os = require('os');
+  const { installCursorHooks, uninstallCursorHooks } = require('../scripts/cursor-hooks');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loseless-cursor-'));
+  try {
+    const hooksPath = path.join(tmpDir, 'hooks.json');
+    fs.writeFileSync(hooksPath, JSON.stringify({
+      version: 1,
+      hooks: { preToolUse: [{ command: 'node custom-guard.js', timeout: 10 }] }
+    }), 'utf-8');
+    installCursorHooks({ targetPath: hooksPath });
+    installCursorHooks({ targetPath: hooksPath }); // idempotent re-install
+    const installed = JSON.parse(fs.readFileSync(hooksPath, 'utf-8'));
+    assert.strictEqual(installed.hooks.preToolUse.length, 2, 'Re-install must not duplicate Loseless entries and must keep custom hook');
+    assert.ok(installed.hooks.preToolUse.some((h) => h.command === 'node custom-guard.js'), 'Existing user hook must be preserved');
+    assert.ok(!installed.hooks.preToolUse.some((h) => h.command.includes('LOSELESS_DIR')), 'LOSELESS_DIR placeholder must be resolved');
+
+    const unres = uninstallCursorHooks({ targetPath: hooksPath });
+    assert.strictEqual(unres.removed, 3, 'Uninstall must remove all 3 Loseless Cursor entries');
+    const afterUninstall = JSON.parse(fs.readFileSync(hooksPath, 'utf-8'));
+    assert.deepStrictEqual(afterUninstall.hooks.preToolUse, [{ command: 'node custom-guard.js', timeout: 10 }], 'Unrelated user hook must remain after uninstall');
+    assert.strictEqual(afterUninstall.hooks.sessionStart, undefined, 'Empty Loseless event arrays must be cleaned up');
+
+    fs.writeFileSync(hooksPath, '{broken json', 'utf-8');
+    assert.throws(() => installCursorHooks({ targetPath: hooksPath }), 'Malformed hooks.json must throw instead of wiping user hooks');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  console.log('  ✓ TypeScript declarations, CLI binary, installers, check-sync parity, and Cursor hooks installer verified');
 }
 
 console.log('All Manifest Integrity Tests Passed Successfully.\n');

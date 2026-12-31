@@ -32,6 +32,8 @@
     "blast-radius": "node scripts/blast-radius.js",
     "benchmark": "node scripts/benchmark.js",
     "benchmark:py": "python benchmarks/eval_runner.py",
-    "benchmark:live": "python benchmarks/eval_runner.py --live"
+    "benchmark:live": "python benchmarks/eval_runner.py --live",
+    "check-sync": "node scripts/check-sync.js",
+    "cursor-hooks": "node scripts/cursor-hooks.js"
   }
 }
